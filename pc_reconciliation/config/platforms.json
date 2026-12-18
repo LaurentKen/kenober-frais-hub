@@ -1,0 +1,56 @@
+{
+  "SNCF": {
+    "name": "SNCF Connect / SNCF Voyageurs",
+    "url": "https://www.sncf-connect.com/app/trips/search",
+    "login": "laurent@kenober.fr",
+    "hint": "Aller dans 'Billets' > 'Billets passés' > 'Télécharger un justificatif'."
+  },
+  "BOOKING": {
+    "name": "Booking.com",
+    "url": "https://secure.booking.com/myreservations.fr.html",
+    "login": "laurent@kenober.fr",
+    "hint": "Ouvrir chaque séjour terminé > 'Demander une facture' ou 'Télécharger le reçu'."
+  },
+  "UBER": {
+    "name": "Uber",
+    "url": "https://riders.uber.com/trips",
+    "login": "laurent@kenober.fr",
+    "hint": "Cliquer sur chaque course > 'Télécharger le reçu PDF'."
+  },
+  "NOTION": {
+    "name": "Notion",
+    "url": "https://www.notion.so/",
+    "login": "laurent@kenober.fr",
+    "hint": "Paramètres et membres > Facturation > Historique des factures."
+  },
+  "OPENAI": {
+    "name": "OpenAI / ChatGPT",
+    "url": "https://chatgpt.com/#settings/Billing",
+    "login": "laurent@kenober.fr",
+    "hint": "Settings > Subscription / Billing > Manage > Invoice history."
+  },
+  "AMAZON": {
+    "name": "Amazon",
+    "url": "https://www.amazon.fr/gp/css/order-history",
+    "login": "laurent@kenober.fr",
+    "hint": "Vos commandes > Facture > Télécharger la facture."
+  },
+  "NAVIGO": {
+    "name": "Île-de-France Mobilités / Navigo / RATP",
+    "url": "https://www.iledefrance-mobilites.fr/",
+    "login": "laurent@kenober.fr",
+    "hint": "Mon espace > Mes justificatifs d'achat / Attestation de forfait."
+  },
+  "LIME": {
+    "name": "Lime Trottinettes",
+    "url": "https://www.li.me/",
+    "login": "laurent@kenober.fr",
+    "hint": "Ouvrir l'app mobile Lime > Historique des trajets > Envoyer le reçu par email."
+  },
+  "AUTRES": {
+    "name": "Restaurants, Taxis & Divers",
+    "url": "https://laurentken.github.io/kenober-frais-hub/",
+    "login": "App Mobile Kenober Frais",
+    "hint": "Prendre en photo les tickets papier restants avec l'app mobile."
+  }
+}

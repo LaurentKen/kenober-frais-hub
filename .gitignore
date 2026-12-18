@@ -1,0 +1,9 @@
+.venv/
+credentials.json
+token.json
+platforms_config.json
+folders_config.json
+*.csv
+A_Uploader_MyUnisoft/
+temp_gmail_pdfs/
+archive/

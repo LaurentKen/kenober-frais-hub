@@ -1,224 +1,279 @@
-// Chargement des paramètres persistants sur le téléphone
-let config = JSON.parse(localStorage.getItem("kenober_api_config")) || {
-  webhookUrl: "",
-  secretKey: ""
-};
-
-let state = JSON.parse(localStorage.getItem("kenober_last_state")) || {
+const state = {
   scope: "KEN",
   refac: "REFAC",
-  client: "NAVAL",
-  location: "NANTES",
-  savedClients: ["NAVAL", "ORLADE", "CIC", "CENTRALE", "STRUCTURE"]
+  savedClients: ["NAVAL", "ORLADE", "CIC", "CENTRALE", "STRUCTURE"],
+  capturedFile: null // { base64, mimeType, ext }
 };
 
-// Nettoyage strict : majuscules, sans accents, sans espaces ni caractères spéciaux
 function cleanToken(str) {
-  return (str || "")
-    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, "");
+  if (!str) return "";
+  return str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
-window.onload = () => {
-  if (!config.webhookUrl || !config.secretKey) {
-    document.getElementById("configPanel").classList.remove("hidden");
-  }
-  document.getElementById("webhookUrlInput").value = config.webhookUrl;
-  document.getElementById("secretKeyInput").value = config.secretKey;
+function formatAmountToken(raw) {
+  if (!raw) return "";
+  const num = parseFloat(raw.toString().replace(",", ".").replace(/[^0-9.]/g, ""));
+  if (isNaN(num) || num <= 0) return "";
+  return num.toFixed(2).replace(".", "EUR");
+}
 
+function init() {
   const today = new Date().toISOString().split("T")[0];
   document.getElementById("dateInput").value = today;
-  document.getElementById("clientInput").value = state.client;
-  document.getElementById("locationInput").value = state.location;
 
-  setToggle("scope", state.scope);
-  setToggle("refac", state.refac);
-  renderClientChips();
-  updatePreview();
-
-  if (config.webhookUrl && config.secretKey) {
-    fetchCalendarSuggestions();
+  const url = localStorage.getItem("kenober_webhook");
+  const key = localStorage.getItem("kenober_secret");
+  if (!url || !key) {
+    document.getElementById("configPanel").classList.remove("hidden");
+  } else {
+    document.getElementById("webhookUrlInput").value = url;
+    document.getElementById("secretKeyInput").value = key;
   }
-};
+
+  renderClientChips(state.savedClients.map(c => ({ title: c, clientToken: c })));
+  detectGPSLocation();
+  updatePreview();
+}
 
 function toggleConfig() {
   document.getElementById("configPanel").classList.toggle("hidden");
 }
 
 function saveConfig() {
-  config.webhookUrl = document.getElementById("webhookUrlInput").value.trim();
-  config.secretKey = document.getElementById("secretKeyInput").value.trim();
-  localStorage.setItem("kenober_api_config", JSON.stringify(config));
-  document.getElementById("configPanel").classList.add("hidden");
-  fetchCalendarSuggestions();
+  localStorage.setItem("kenober_webhook", document.getElementById("webhookUrlInput").value.trim());
+  localStorage.setItem("kenober_secret", document.getElementById("secretKeyInput").value.trim());
+  toggleConfig();
+  showStatus("Configuration enregistrée.", "bg-emerald-100 text-emerald-900");
 }
 
 function setToggle(type, val) {
   state[type] = val;
   if (type === "scope") {
-    document.getElementById("btn-KEN").className = val === "KEN" ? "py-2 rounded-md text-xs font-bold bg-blue-600" : "py-2 rounded-md text-xs font-bold text-slate-400";
-    document.getElementById("btn-LJ").className = val === "LJ" ? "py-2 rounded-md text-xs font-bold bg-purple-600" : "py-2 rounded-md text-xs font-bold text-slate-400";
+    document.getElementById("btn-KEN").className = val === "KEN"
+      ? "py-2 rounded-lg text-xs font-extrabold bg-kenober text-charcoal shadow-sm"
+      : "py-2 rounded-lg text-xs font-bold text-slate-500";
+    document.getElementById("btn-LJ").className = val === "LJ"
+      ? "py-2 rounded-lg text-xs font-extrabold bg-purple-600 text-white shadow-sm"
+      : "py-2 rounded-lg text-xs font-bold text-slate-500";
   } else {
-    document.getElementById("btn-REFAC").className = val === "REFAC" ? "py-2 rounded-md text-xs font-bold bg-emerald-600" : "py-2 rounded-md text-xs font-bold text-slate-400";
-    document.getElementById("btn-NONREFAC").className = val === "NONREFAC" ? "py-2 rounded-md text-xs font-bold bg-amber-600" : "py-2 rounded-md text-xs font-bold text-slate-400";
+    document.getElementById("btn-REFAC").className = val === "REFAC"
+      ? "py-2 rounded-lg text-xs font-extrabold bg-emerald-600 text-white shadow-sm"
+      : "py-2 rounded-lg text-xs font-bold text-slate-500";
+    document.getElementById("btn-NONREFAC").className = val === "NONREFAC"
+      ? "py-2 rounded-lg text-xs font-extrabold bg-slate-700 text-white shadow-sm"
+      : "py-2 rounded-lg text-xs font-bold text-slate-500";
   }
   updatePreview();
 }
 
-function renderClientChips() {
+function renderClientChips(choices) {
   const container = document.getElementById("clientChips");
-  container.innerHTML = state.savedClients.map(c =>
-    `<button type="button" onclick="selectClient('${c}')" class="px-2.5 py-1 bg-slate-800 border border-slate-600 rounded-full text-xs font-semibold active:bg-blue-600">${c}</button>`
+  container.innerHTML = choices.map(item =>
+    `<button type="button" onclick="selectClient('${item.clientToken}')"
+       class="px-2.5 py-1 bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-full text-xs font-bold active:bg-kenober active:text-charcoal">
+       ${item.title}
+     </button>`
   ).join("");
 }
 
-function selectClient(c) {
-  document.getElementById("clientInput").value = c;
+function selectClient(token) {
+  document.getElementById("clientInput").value = token;
+  if (token === "STRUCTURE") setToggle("refac", "NONREFAC");
   updatePreview();
 }
 
-function buildFilename(ext = "jpg") {
-  const client = cleanToken(document.getElementById("clientInput").value) || "DIVERS";
-  const dateRaw = document.getElementById("dateInput").value.replace(/-/g, "");
-  const location = cleanToken(document.getElementById("locationInput").value) || "FRANCE";
-  return `${state.scope}_${state.refac}_${client}${dateRaw}${location}.${ext}`;
+function getCurrentFilename() {
+  const client = cleanToken(document.getElementById("clientInput").value) || "MISSION";
+  const dateRaw = document.getElementById("dateInput").value.replace(/-/g, "") || "00000000";
+  const lieu = cleanToken(document.getElementById("locationInput").value) || "FRANCE";
+  const vendor = cleanToken(document.getElementById("vendorInput").value);
+  const amount = formatAmountToken(document.getElementById("amountInput").value);
+  const ext = (state.capturedFile && state.capturedFile.ext) ? state.capturedFile.ext : "jpg";
+
+  const suffix = (vendor || amount) ? `_${vendor}${amount}` : "";
+  return `${state.scope}_${state.refac}_${client}${dateRaw}${lieu}${suffix}.${ext}`;
 }
 
 function updatePreview() {
-  document.getElementById("filenamePreview").innerText = buildFilename("jpg");
+  document.getElementById("filenamePreview").innerText = getCurrentFilename();
 }
 
-// Géolocalisation GPS -> Ville (sans caractères spéciaux)
 function detectGPSLocation() {
   if (!navigator.geolocation) return;
-  showStatus("📍 Recherche position...", "bg-slate-800 text-slate-300");
   navigator.geolocation.getCurrentPosition(async (pos) => {
     try {
-      const { latitude, longitude } = pos.coords;
-      const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`);
+      const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${pos.coords.latitude}&lon=${pos.coords.longitude}`);
       const data = await res.json();
       const city = data.address.city || data.address.town || data.address.village || "";
-      if (city) {
+      if (city && !document.getElementById("locationInput").value) {
         document.getElementById("locationInput").value = cleanToken(city);
         updatePreview();
-        document.getElementById("statusMsg").classList.add("hidden");
       }
-    } catch (e) {
-      showStatus("⚠️ GPS indisponible", "bg-amber-900/60 text-amber-200");
-    }
+    } catch (e) {}
   });
 }
 
-// Interrogation de Google Agenda via le pont Apps Script
-async function fetchCalendarSuggestions() {
-  if (!config.webhookUrl || !config.secretKey) return;
-  const dateVal = document.getElementById("dateInput").value;
-  try {
-    const url = `${config.webhookUrl}?key=${encodeURIComponent(config.secretKey)}&date=${dateVal}`;
-    const res = await fetch(url);
-    const data = await res.json();
-    if (data.events && data.events.length > 0) {
-      data.events.forEach(ev => {
-        const token = cleanToken(ev.split(/[\s\-:]+/)[0]);
-        if (token.length > 2 && !state.savedClients.includes(token)) {
-          state.savedClients.unshift(token);
-        }
-      });
-      state.savedClients = state.savedClients.slice(0, 8);
-      renderClientChips();
-    }
-  } catch (e) {
-    console.warn("Erreur lecture agenda:", e);
-  }
-}
-
-// Compression de l'image côté téléphone (max 1600px, qualité 0.82) pour envoi instantané (< 400 Ko)
-function compressImageToBase64(file) {
-  return new Promise((resolve, reject) => {
+// Compression photo côté mobile pour un OCR rapide (< 300 Ko)
+function compressImage(file) {
+  return new Promise((resolve) => {
     if (file.type === "application/pdf") {
       const reader = new FileReader();
       reader.onload = () => resolve({ base64: reader.result.split(",")[1], mimeType: "application/pdf", ext: "pdf" });
-      reader.onerror = reject;
       reader.readAsDataURL(file);
       return;
     }
-
     const img = new Image();
-    const reader = new FileReader();
-    reader.onload = (e) => { img.src = e.target.result; };
     img.onload = () => {
       const canvas = document.createElement("canvas");
-      const maxDim = 1600;
-      let { width, height } = img;
-      if (width > maxDim || height > maxDim) {
-        if (width > height) { height = Math.round((height * maxDim) / width); width = maxDim; }
-        else { width = Math.round((width * maxDim) / height); height = maxDim; }
+      const maxDim = 1400;
+      let w = img.width, h = img.height;
+      if (w > maxDim || h > maxDim) {
+        if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; }
+        else { w = Math.round(w * maxDim / h); h = maxDim; }
       }
-      canvas.width = width;
-      canvas.height = height;
-      canvas.getContext("2d").drawImage(img, 0, 0, width, height);
+      canvas.width = w; canvas.height = h;
+      canvas.getContext("2d").drawImage(img, 0, 0, w, h);
       const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
       resolve({ base64: dataUrl.split(",")[1], mimeType: "image/jpeg", ext: "jpg" });
     };
-    reader.readAsDataURL(file);
+    img.src = URL.createObjectURL(file);
   });
 }
 
-// Capture, sauvegarde mémoire et envoi vers Apps Script -> Drive
-async function handleFileSelect(event) {
+// ÉTAPE 1 : Capture + Envoi pour OCR & Multi-Agenda
+async function handleCapture(event) {
   const file = event.target.files[0];
   if (!file) return;
-  if (!config.webhookUrl || !config.secretKey) {
-    toggleConfig();
+
+  const url = localStorage.getItem("kenober_webhook");
+  const secret = localStorage.getItem("kenober_secret");
+  if (!url || !secret) {
+    alert("Configurez d'abord l'URL Web App et votre clé secrète dans ⚙️ Config.");
     return;
   }
 
-  showStatus("⏳ Compression & envoi vers Drive...", "bg-blue-900/80 text-blue-200");
+  showStatus("⏳ Lecture OCR du ticket et vérification des 2 agendas...", "bg-amber-100 text-amber-950");
+  document.getElementById("saveBtn").disabled = true;
 
   try {
-    const { base64, mimeType, ext } = await compressImageToBase64(file);
-    const finalName = buildFilename(ext);
-    const currentClient = cleanToken(document.getElementById("clientInput").value);
+    state.capturedFile = await compressImage(file);
+    updatePreview();
 
-    // Sauvegarde du réglage courant comme réglage par défaut pour la suite
-    if (currentClient && !state.savedClients.includes(currentClient)) {
-      state.savedClients.unshift(currentClient);
-      state.savedClients = state.savedClients.slice(0, 8);
-    }
-    state.client = currentClient;
-    state.location = cleanToken(document.getElementById("locationInput").value);
-    localStorage.setItem("kenober_last_state", JSON.stringify(state));
-    renderClientChips();
-
-    // Envoi en text/plain pour éviter le blocage CORS preflight d'Apps Script
-    const res = await fetch(config.webhookUrl, {
+    const fallbackDateYMD = document.getElementById("dateInput").value.replace(/-/g, "");
+    const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({
-        key: config.secretKey,
-        filename: finalName,
-        mimeType: mimeType,
-        base64: base64
+        action: "analyze",
+        secret: secret,
+        base64: state.capturedFile.base64,
+        mimeType: state.capturedFile.mimeType,
+        fallbackDateYMD: fallbackDateYMD
       })
     });
 
-    const result = await res.json();
-    if (result.status === "ok") {
-      showStatus(`✅ Enregistré : ${result.name}`, "bg-emerald-900/80 text-emerald-200");
+    const data = await res.json();
+    if (data.status === "ok" && data.extracted) {
+      const ext = data.extracted;
+      if (ext.vendor) document.getElementById("vendorInput").value = ext.vendor;
+      if (ext.amountDisplay) document.getElementById("amountInput").value = ext.amountDisplay;
+      if (ext.dateYMD && ext.dateYMD.length === 8) {
+        document.getElementById("dateInput").value = `${ext.dateYMD.slice(0,4)}-${ext.dateYMD.slice(4,6)}-${ext.dateYMD.slice(6,8)}`;
+      }
+      if (ext.detectedCity) document.getElementById("locationInput").value = ext.detectedCity;
+
+      if (ext.isStructural) {
+        setToggle("refac", "NONREFAC");
+        document.getElementById("clientInput").value = "STRUCTURE";
+      } else if (ext.suggestedClient) {
+        document.getElementById("clientInput").value = ext.suggestedClient;
+      }
+
+      if (ext.agendaChoices && ext.agendaChoices.length > 0) {
+        const merged = [...ext.agendaChoices, ...state.savedClients.map(c => ({ title: c, clientToken: c }))];
+        renderClientChips(merged);
+      }
+
+      document.getElementById("ocrBadge").classList.remove("hidden");
+      updatePreview();
+      showStatus("✅ Ticket lu ! Vérifiez les champs et validez ci-dessous.", "bg-emerald-100 text-emerald-900");
     } else {
-      showStatus(`❌ Erreur : ${result.error}`, "bg-red-900/80 text-red-200");
+      showStatus("⚠️ OCR partiel : complétez manuellement et validez.", "bg-amber-100 text-amber-900");
     }
-  } catch (err) {
-    showStatus(`❌ Échec réseau : ${err.message}`, "bg-red-900/80 text-red-200");
+  } catch (e) {
+    showStatus("⚠️ Hors-ligne ou erreur réseau : complétez manuellement.", "bg-rose-100 text-rose-900");
   } finally {
-    event.target.value = ""; // Permet de reprendre une photo immédiatement
+    document.getElementById("saveBtn").disabled = false;
   }
 }
 
-function showStatus(text, classes) {
+async function refreshAgenda() {
+  const url = localStorage.getItem("kenober_webhook");
+  const secret = localStorage.getItem("kenober_secret");
+  if (!url || !secret) return;
+  const dateYMD = document.getElementById("dateInput").value.replace(/-/g, "");
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      body: JSON.stringify({ action: "calendar", secret: secret, dateStr: dateYMD })
+    });
+    const data = await res.json();
+    if (data.status === "ok" && data.missions.length > 0) {
+      document.getElementById("clientInput").value = data.missions[0].clientToken;
+      renderClientChips([...data.missions, ...state.savedClients.map(c => ({ title: c, clientToken: c }))]);
+      updatePreview();
+    }
+  } catch (e) {}
+}
+
+// ÉTAPE 2 : Enregistrement final sur Google Drive
+async function confirmAndSaveToDrive() {
+  if (!state.capturedFile) return;
+  const url = localStorage.getItem("kenober_webhook");
+  const secret = localStorage.getItem("kenober_secret");
+  const finalFilename = getCurrentFilename();
+
+  const btn = document.getElementById("saveBtn");
+  btn.disabled = true;
+  btn.innerText = "⏳ Enregistrement sur Drive...";
+
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "save",
+        secret: secret,
+        base64: state.capturedFile.base64,
+        mimeType: state.capturedFile.mimeType,
+        finalFilename: finalFilename
+      })
+    });
+    const data = await res.json();
+    if (data.status === "ok") {
+      showStatus(`🎉 Enregistré : ${data.file.name}`, "bg-emerald-600 text-white");
+      // Réinitialise pour le ticket suivant
+      state.capturedFile = null;
+      document.getElementById("vendorInput").value = "";
+      document.getElementById("amountInput").value = "";
+      document.getElementById("ocrBadge").classList.add("hidden");
+      document.getElementById("fileInput").value = "";
+      btn.innerText = "2. Valider & Enregistrer sur Drive";
+    } else {
+      showStatus("❌ Erreur Drive : " + data.message, "bg-rose-600 text-white");
+      btn.disabled = false;
+      btn.innerText = "2. Réessayer l'envoi";
+    }
+  } catch (e) {
+    showStatus("❌ Erreur réseau lors de l'envoi.", "bg-rose-600 text-white");
+    btn.disabled = false;
+    btn.innerText = "2. Réessayer l'envoi";
+  }
+}
+
+function showStatus(msg, classes) {
   const el = document.getElementById("statusMsg");
-  el.innerText = text;
-  el.className = `text-center text-sm font-medium p-3 rounded-xl ${classes}`;
+  el.innerText = msg;
+  el.className = `text-center text-xs font-bold p-3 rounded-xl ${classes}`;
   el.classList.remove("hidden");
 }
+
+window.onload = init;

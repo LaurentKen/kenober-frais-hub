@@ -1,0 +1,10 @@
+{
+  "main_drive_folder_id": "1P7Uigj2vL0L9juV0melMN22nUBlLiH5b",
+  "spreadsheet_id": "10R7DjxpvcQNmnhrKzyrj1xoeup47e-6H-I5IAd9ZKy4",
+  "sheet_range": "A1:Z500",
+  "myunisoft_csv_path": "export_myunisoft.csv",
+  "local_staging_dir": "A_Uploader_MyUnisoft",
+  "temp_gmail_dir": "temp_gmail_pdfs",
+  "port": 8765,
+  "intervenant_keywords": ["LAURENT", "LOLO"]
+}

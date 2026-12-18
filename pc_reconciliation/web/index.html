@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Kenober Frais — Poste de Réconciliation</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { theme: { extend: { colors: { kenober: '#FFCC00', charcoal: '#111827' } } } }
+  </script>
+</head>
+<body class="bg-slate-100 text-slate-900 font-sans">
+  <header class="bg-charcoal text-white px-6 py-4 flex justify-between items-center shadow-md">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-xl bg-kenober text-charcoal flex items-center justify-center font-black text-2xl">€</div>
+      <div>
+        <h1 class="text-lg font-extrabold tracking-tight">Kenober Frais — Poste PC</h1>
+        <p class="text-xs text-slate-400">Suivi temps réel • Validation 1 à 1 • Mode Focus Plateformes</p>
+      </div>
+    </div>
+    <div class="flex gap-3">
+      <button onclick="openStagingFolder()" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 px-4 py-2.5 rounded-xl text-xs font-bold">
+        📂 Ouvrir sas MyUnisoft
+      </button>
+      <button id="runBtn" onclick="startRun()" class="bg-kenober hover:bg-amber-400 text-charcoal px-5 py-2.5 rounded-xl text-sm font-black shadow">
+        ▶ Lancer l'analyse & Gmail
+      </button>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto p-6 space-y-6">
+    <!-- Compteurs temps réel -->
+    <div class="grid grid-cols-4 gap-4">
+      <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+        <div class="text-xs font-bold text-slate-400 uppercase">Justificatifs Drive</div>
+        <div id="stat-drive" class="text-3xl font-black mt-1">0</div>
+      </div>
+      <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+        <div class="text-xs font-bold text-emerald-600 uppercase">Trouvés via Gmail</div>
+        <div id="stat-gmail" class="text-3xl font-black text-emerald-600 mt-1">0</div>
+      </div>
+      <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+        <div class="text-xs font-bold text-rose-600 uppercase">Frais à trouver</div>
+        <div id="stat-missing" class="text-3xl font-black text-rose-600 mt-1">0</div>
+      </div>
+      <div class="bg-white p-4 rounded-2xl border-2 border-kenober shadow-sm">
+        <div class="text-xs font-bold text-amber-600 uppercase">Prêts pour MyUnisoft</div>
+        <div id="stat-unisoft" class="text-3xl font-black text-charcoal mt-1">0</div>
+      </div>
+    </div>
+
+    <!-- Carte de validation 1 à 1 des reçus Gmail -->
+    <div id="gmailReviewCard" class="hidden bg-white rounded-2xl border-2 border-kenober p-5 shadow-md">
+      <div class="flex justify-between items-center mb-3">
+        <div class="flex items-center gap-2">
+          <span class="px-2.5 py-1 bg-kenober text-charcoal font-black text-xs rounded-lg">CONTRÔLE GMAIL 1 À 1</span>
+          <span id="reviewCounter" class="text-xs font-bold text-slate-500"></span>
+        </div>
+        <span class="text-xs text-slate-400">Vérifiez que le PDF correspond bien au débit CB</span>
+      </div>
+      <div id="reviewContent"></div>
+    </div>
+
+    <!-- Onglets -->
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="flex border-b border-slate-200 bg-slate-50 px-4 pt-3 gap-2">
+        <button onclick="showTab('cb')" id="tab-cb" class="px-4 py-2.5 text-xs font-extrabold rounded-t-xl bg-white border-t border-x border-slate-200 text-charcoal">
+          💳 Dépenses CB & Statut en direct
+        </button>
+        <button onclick="showTab('focus')" id="tab-focus" class="px-4 py-2.5 text-xs font-bold rounded-t-xl text-slate-500 hover:text-charcoal">
+          🎯 Mode Focus Plateformes (À récupérer)
+        </button>
+        <button onclick="showTab('unisoft')" id="tab-unisoft" class="px-4 py-2.5 text-xs font-bold rounded-t-xl text-slate-500 hover:text-charcoal">
+          📥 Prêts pour MyUnisoft
+        </button>
+        <button onclick="showTab('drive')" id="tab-drive" class="px-4 py-2.5 text-xs font-bold rounded-t-xl text-slate-500 hover:text-charcoal">
+          📁 Tous les fichiers Drive
+        </button>
+        <button onclick="showTab('folders')" id="tab-folders" class="px-4 py-2.5 text-xs font-bold rounded-t-xl text-slate-500 hover:text-charcoal">
+          ⚙️ Dossiers Clients
+        </button>
+      </div>
+
+      <div id="panel-cb" class="p-4 overflow-x-auto"></div>
+      <div id="panel-focus" class="p-6 hidden space-y-5"></div>
+      <div id="panel-unisoft" class="p-4 overflow-x-auto hidden"></div>
+      <div id="panel-drive" class="p-4 overflow-x-auto hidden"></div>
+
+      <div id="panel-folders" class="p-6 space-y-5 hidden">
+        <form onsubmit="addFolder(event)" class="grid grid-cols-12 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
+          <div class="col-span-4">
+            <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1">Nom du Client / Répertoire</label>
+            <input type="text" id="newFolderLabel" required placeholder="Ex: Naval Group"
+                   class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-semibold">
+          </div>
+          <div class="col-span-6">
+            <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1">Lien Google Drive ou ID</label>
+            <input type="text" id="newFolderUrl" required placeholder="https://drive.google.com/drive/folders/..."
+                   class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono">
+          </div>
+          <div class="col-span-2 flex items-end">
+            <button type="submit" class="w-full bg-kenober hover:bg-amber-400 text-charcoal font-extrabold py-2 rounded-lg text-xs">
+              + Retenir
+            </button>
+          </div>
+        </form>
+        <div id="foldersList" class="divide-y border rounded-xl overflow-hidden"></div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    let currentTab = 'cb';
+    let currentPlatformIdx = 0;
+    let lastState = null;
+
+    function showTab(name) {
+      currentTab = name;
+      ['cb', 'focus', 'unisoft', 'drive', 'folders'].forEach(t => {
+        document.getElementById('panel-' + t).classList.toggle('hidden', t !== name);
+        document.getElementById('tab-' + t).className = t === name
+          ? 'px-4 py-2.5 text-xs font-extrabold rounded-t-xl bg-white border-t border-x border-slate-200 text-charcoal'
+          : 'px-4 py-2.5 text-xs font-bold rounded-t-xl text-slate-500 hover:text-charcoal';
+      });
+      if (lastState) renderAll(lastState);
+    }
+
+    async function startRun() {
+      await fetch('/api/run', { method: 'POST' });
+      pollState();
+    }
+
+    async function openStagingFolder() {
+      await fetch('/api/open-folder', { method: 'POST' });
+    }
+
+    async function validateGmailItem(fileId) {
+      await fetch('/api/gmail/validate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file_id: fileId })
+      });
+      pollState();
+    }
+
+    async function deleteGmailItem(fileId, rowId) {
+      await fetch('/api/gmail/delete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file_id: fileId, row_id: rowId })
+      });
+      pollState();
+    }
+
+    async function savePlatformCreds(platKey) {
+      const login = document.getElementById('plat-login').value.trim();
+      const hint = document.getElementById('plat-hint').value.trim();
+      await fetch('/api/platforms/update', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: platKey, login, hint })
+      });
+      pollState();
+    }
+
+    function nextPlatform(total) {
+      currentPlatformIdx = (currentPlatformIdx + 1) % total;
+      if (lastState) renderFocusMode(lastState);
+    }
+
+    async function addFolder(e) {
+      e.preventDefault();
+      const label = document.getElementById('newFolderLabel').value.trim();
+      const rawId = document.getElementById('newFolderUrl').value.trim();
+      await fetch('/api/folders/add', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label, rawId })
+      });
+      document.getElementById('newFolderLabel').value = '';
+      document.getElementById('newFolderUrl').value = '';
+      pollState();
+    }
+
+    async function toggleFolder(id) {
+      await fetch('/api/folders/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+      pollState();
+    }
+
+    async function deleteFolder(id) {
+      await fetch('/api/folders/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+      pollState();
+    }
+
+    function badgeForStatus(st) {
+      if (st === 'OK_DRIVE') return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">✅ OK Drive</span>';
+      if (st === 'GMAIL_UPLOADED') return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-kenober text-charcoal">📧 Trouvé Gmail</span>';
+      if (st === 'SEARCHING') return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 animate-pulse">⏳ Recherche...</span>';
+      if (st === 'PENDING') return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600">⏸️ À vérifier</span>';
+      return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">❌ À trouver</span>';
+    }
+
+    function renderGmailReview(items) {
+      const pending = items.filter(i => !i.validated);
+      const card = document.getElementById('gmailReviewCard');
+      if (pending.length === 0) {
+        card.classList.add('hidden');
+        return;
+      }
+      card.classList.remove('hidden');
+      const cur = pending[0];
+      document.getElementById('reviewCounter').innerText = `${pending.length} reçu(s) Gmail en attente de validation`;
+      document.getElementById('reviewContent').innerHTML = `
+        <div class="grid grid-cols-12 gap-4 items-center bg-slate-50 p-4 rounded-xl border border-slate-200">
+          <div class="col-span-5 space-y-1">
+            <div class="text-[11px] font-bold text-slate-400 uppercase">Dépense CB</div>
+            <div class="text-sm font-black text-charcoal">${cur.cb_date} — ${cur.cb_montant} €</div>
+            <div class="text-xs text-slate-600">${cur.cb_libelle}</div>
+          </div>
+          <div class="col-span-4 space-y-1">
+            <div class="text-[11px] font-bold text-slate-400 uppercase">Mail & PDF trouvé</div>
+            <div class="text-xs font-bold text-slate-800">${cur.mail_subject}</div>
+            <div class="text-[11px] font-mono text-slate-500">PJ: ${cur.orig_att}</div>
+            <a href="${cur.file_link}" target="_blank" class="inline-block mt-1 text-xs font-extrabold text-blue-600 underline">🔗 Ouvrir le PDF (lien)</a>
+          </div>
+          <div class="col-span-3 flex flex-col gap-2">
+            <button onclick="validateGmailItem('${cur.file_id}')" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold py-2 rounded-lg text-xs">
+              ✅ Valider ce reçu
+            </button>
+            <button onclick="deleteGmailItem('${cur.file_id}', '${cur.row_id}')" class="w-full bg-rose-600 hover:bg-rose-500 text-white font-extrabold py-2 rounded-lg text-xs">
+              🗑️ Supprimer (Erreur)
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderFocusMode(data) {
+      const missing = data.results.cb_items.filter(r => r.status === 'MISSING' || r.status === 'PENDING');
+      const grouped = {};
+      missing.forEach(item => {
+        const p = item.platform || 'AUTRES';
+        if (!grouped[p]) grouped[p] = [];
+        grouped[p].push(item);
+      });
+
+      const keys = Object.keys(grouped);
+      const container = document.getElementById('panel-focus');
+      if (keys.length === 0) {
+        container.innerHTML = `<div class="p-8 text-center text-sm font-bold text-emerald-700 bg-emerald-50 rounded-xl">🎉 Aucun justificatif manquant !</div>`;
+        return;
+      }
+
+      if (currentPlatformIdx >= keys.length) currentPlatformIdx = 0;
+      const activeKey = keys[currentPlatformIdx];
+      const items = grouped[activeKey];
+      const cfg = (data.platforms && data.platforms[activeKey]) || { name: activeKey, url: '#', login: 'laurent@kenober.fr', hint: '' };
+
+      container.innerHTML = `
+        <div class="flex justify-between items-center bg-charcoal text-white p-4 rounded-2xl">
+          <div>
+            <span class="text-xs text-kenober font-bold uppercase">Étape ${currentPlatformIdx + 1} sur ${keys.length}</span>
+            <h2 class="text-xl font-black">${cfg.name} (${items.length} justificatif${items.length > 1 ? 's' : ''})</h2>
+          </div>
+          <div class="flex gap-2">
+            <a href="${cfg.url}" target="_blank" class="bg-kenober hover:bg-amber-400 text-charcoal px-4 py-2.5 rounded-xl text-xs font-black">
+              🌐 Ouvrir ${activeKey} directement ↗
+            </a>
+            <button onclick="nextPlatform(${keys.length})" class="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2.5 rounded-xl text-xs font-bold">
+              Plateforme suivante →
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4 bg-amber-50/80 border border-amber-200 p-4 rounded-2xl text-xs">
+          <div class="space-y-2">
+            <div class="font-extrabold text-amber-950 uppercase">🔑 Identifiant & Mémo</div>
+            <div class="flex gap-2">
+              <input id="plat-login" type="text" value="${cfg.login}" class="flex-1 bg-white border border-amber-300 rounded-lg px-3 py-1.5 font-mono font-bold">
+              <button onclick="navigator.clipboard.writeText(document.getElementById('plat-login').value)" class="bg-white border border-amber-300 px-3 py-1.5 rounded-lg font-bold hover:bg-amber-100">Copier</button>
+            </div>
+            <input id="plat-hint" type="text" value="${cfg.hint}" class="w-full bg-white border border-amber-300 rounded-lg px-3 py-1.5 text-slate-700">
+            <button onclick="savePlatformCreds('${activeKey}')" class="text-[11px] font-bold text-amber-800 underline">💾 Mémoriser ces infos</button>
+          </div>
+          <div class="space-y-1">
+            <div class="font-extrabold text-amber-950 uppercase">🎯 Quoi chercher exactement</div>
+            <p class="text-slate-700 leading-relaxed">
+              Téléchargez uniquement les <strong>${items.length} reçu(s)</strong> listés ci-dessous, puis déposez-les dans votre dossier Drive <strong>frais_hub_2026</strong>.
+            </p>
+          </div>
+        </div>
+
+        <table class="w-full text-left text-xs border rounded-xl overflow-hidden">
+          <thead class="bg-slate-50 border-b text-slate-400 uppercase">
+            <tr><th class="py-2.5 px-3">Date achat</th><th>Montant exact</th><th>Libellé bancaire</th><th>Client / Lieu</th></tr>
+          </thead>
+          <tbody class="divide-y">
+            ${items.map(r => `
+              <tr class="hover:bg-amber-50/40">
+                <td class="py-3 px-3 font-mono font-bold text-sm">${r.date}</td>
+                <td class="font-black text-sm text-rose-700">${r.montant} €</td>
+                <td class="font-medium">${r.raw_libelle}</td>
+                <td><span class="px-2 py-0.5 bg-slate-100 rounded font-bold">${r.client}</span></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function renderAll(data) {
+      lastState = data;
+      const btn = document.getElementById('runBtn');
+      btn.disabled = data.running;
+      btn.innerText = data.running ? '⏳ Analyse en direct...' : "▶ Lancer l'analyse & Gmail";
+
+      const s = data.results.stats;
+      document.getElementById('stat-drive').innerText = s.drive_total;
+      document.getElementById('stat-gmail').innerText = s.gmail_found;
+      document.getElementById('stat-missing').innerText = s.cb_missing;
+      document.getElementById('stat-unisoft').innerText = s.unisoft_todo;
+
+      renderGmailReview(data.results.gmail_review || []);
+      if (currentTab === 'focus') renderFocusMode(data);
+
+      document.getElementById('panel-cb').innerHTML = `
+        <table class="w-full text-left text-xs">
+          <thead class="border-b text-slate-400 uppercase">
+            <tr><th class="py-2">Date</th><th>Fournisseur / Libellé</th><th>Montant</th><th>Client • Lieu</th><th>Statut</th><th>Drive</th><th>Détail</th></tr>
+          </thead>
+          <tbody class="divide-y">
+            ${data.results.cb_items.map(r => `
+              <tr class="hover:bg-slate-50">
+                <td class="py-2.5 font-mono">${r.date}</td>
+                <td class="font-medium">${r.libelle}</td>
+                <td class="font-bold">${r.montant} €</td>
+                <td><span class="px-2 py-0.5 bg-slate-100 rounded font-bold">${r.client}</span></td>
+                <td>${badgeForStatus(r.status)}</td>
+                <td>${r.file_link ? `<a href="${r.file_link}" target="_blank" class="text-blue-600 underline font-extrabold">lien</a>` : '<span class="text-slate-300">—</span>'}</td>
+                <td class="text-slate-500">${r.detail}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>`;
+
+      document.getElementById('panel-unisoft').innerHTML = `
+        <table class="w-full text-left text-xs">
+          <thead class="border-b text-slate-400 uppercase">
+            <tr><th class="py-2">Nom fichier (Sas)</th><th>Chemin Drive</th><th>Client</th><th>Date</th><th>Drive</th></tr>
+          </thead>
+          <tbody class="divide-y">
+            ${data.results.to_unisoft.map(f => `
+              <tr class="hover:bg-slate-50">
+                <td class="py-2.5 font-mono font-bold text-charcoal">${f.target_name}</td>
+                <td>${f.folder}</td>
+                <td>${f.client}</td>
+                <td>${f.date}</td>
+                <td><a href="${f.link}" target="_blank" class="text-blue-600 underline font-extrabold">lien</a></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>`;
+
+      document.getElementById('panel-drive').innerHTML = `
+        <table class="w-full text-left text-xs">
+          <thead class="border-b text-slate-400 uppercase">
+            <tr><th class="py-2">Fichier</th><th>Arborescence Drive</th><th>Client</th><th>Date</th><th>Drive</th></tr>
+          </thead>
+          <tbody class="divide-y">
+            ${data.results.all_drive.map(f => `
+              <tr class="hover:bg-slate-50">
+                <td class="py-2.5 font-mono font-semibold">${f.name}</td>
+                <td><span class="px-2 py-0.5 bg-amber-50 text-amber-900 border border-amber-200 rounded text-[11px]">${f.folder}</span></td>
+                <td class="font-bold">${f.client}</td>
+                <td>${f.date_str}</td>
+                <td><a href="${f.link}" target="_blank" class="text-blue-600 underline font-extrabold">lien</a></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>`;
+
+      document.getElementById('foldersList').innerHTML = (data.folders || []).map(f => `
+        <div class="flex items-center justify-between p-3.5 bg-white hover:bg-slate-50">
+          <div class="flex items-center gap-3">
+            <input type="checkbox" ${f.enabled ? 'checked' : ''} onchange="toggleFolder('${f.id}')" class="w-4 h-4 accent-amber-500 cursor-pointer">
+            <div>
+              <div class="text-xs font-extrabold text-charcoal">${f.label}</div>
+              <div class="text-[11px] font-mono text-slate-400">${f.id}</div>
+            </div>
+          </div>
+          ${!f.is_main ? `<button onclick="deleteFolder('${f.id}')" class="text-xs text-rose-600 hover:underline font-bold">Retirer</button>` : ''}
+        </div>
+      `).join('');
+    }
+
+    async function pollState() {
+      const res = await fetch('/api/state');
+      const data = await res.json();
+      renderAll(data);
+      if (data.running) {
+        setTimeout(pollState, 800);
+      }
+    }
+
+    pollState();
+  </script>
+</body>
+</html>

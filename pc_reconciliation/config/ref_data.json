@@ -1,0 +1,19 @@
+{
+  "cities": [
+    "PARIS", "NANTES", "LYON", "RENNES", "BORDEAUX", "LILLE", "MARSEILLE",
+    "STNAZAIRE", "SAINTNAZAIRE", "BREST", "TOULOUSE", "TOULON", "LORIENT",
+    "FRANKFURT", "RUESSELSHEIM", "LONDON"
+  ],
+  "clients": ["NAVAL", "ORLADE", "CIC", "CENTRALE", "STRUCTURE", "ALBO"],
+  "structure_platforms": ["NOTION", "OPENAI", "AMAZON", "NAVIGO"],
+  "vendor_rules": [
+    { "keywords": ["SNCF"], "platform": "SNCF", "vendor": "SNCF" },
+    { "keywords": ["BKG", "BOOKING"], "platform": "BOOKING", "vendor": "BOOKING" },
+    { "keywords": ["UBER"], "platform": "UBER", "vendor": "UBER" },
+    { "keywords": ["NOTION"], "platform": "NOTION", "vendor": "NOTION" },
+    { "keywords": ["OPENAI", "CHATGPT"], "platform": "OPENAI", "vendor": "OPENAI" },
+    { "keywords": ["AMAZON"], "platform": "AMAZON", "vendor": "AMAZON" },
+    { "keywords": ["RATP", "NAVIGO"], "platform": "NAVIGO", "vendor": "NAVIGO" },
+    { "keywords": ["LIME"], "platform": "LIME", "vendor": "LIME" }
+  ]
+}

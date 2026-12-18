@@ -1,0 +1,331 @@
+/**
+ * CONFIGURATION MISE À JOUR
+ */
+const CONFIG = { // nn
+  LABEL_NAME: "PDF",
+  DRIVE_FOLDER_ID: "1ZNMdwTG9dRdB0LreKZPfIkq5V2zOgitM",
+  SPREADSHEET_ID: "14mjVg4GeW616A7pvJNBanHNRzy4JEUFITirAkBJln_s",
+  HUB_EMAIL: "laurent@kenober.fr", // Email centralisateur
+  MY_NAME: "lolojacques@gmail.com"
+};
+
+const PHOTOS_CONFIG = {
+  ALBUM_NAME: "Frais Hub", // Nom exact de l'album dans Google Photos
+  MAIN_SS_ID: "14mjVg4GeW616A7pvJNBanHNRzy4JEUFITirAkBJln_s", // Votre ID de Sheet
+  MAIN_SHEET_NAME: "Expenses",
+  DRIVE_FOLDER_ID: "VOTRE_ID_DOSSIER_DRIVE_PARTAGE" // Mettre l'ID du dossier partagé avec Laurent
+};
+
+function syncDrivePhotosToHub() {
+  // CONFIGURATION
+  const FOLDER_ID = "ID_DU_DOSSIER_PARTAGE_DRIVE"; // Mettez l'ID du dossier partagé avec Laurent
+  const TARGET_SHEET_ID = "14mjVg4GeW616A7pvJNBanHNRzy4JEUFITirAkBJln_s";
+  
+  const folder = DriveApp.getFolderById(FOLDER_ID);
+  const files = folder.getFiles();
+  const sheet = SpreadsheetApp.openById(TARGET_SHEET_ID).getSheetByName("Expenses");
+  
+  while (files.hasNext()) {
+    let file = files.next();
+    
+    // On n'importe que les images
+    if (file.getMimeType().indexOf("image") !== -1) {
+      // 1. Ajout de la ligne dans Expenses
+      sheet.appendRow([
+        Utilities.formatDate(new Date(), "Europe/Paris", "dd/MM/yyyy"), // Date
+        "Google Drive (Lolo)", // Source
+        file.getName(), // Nom
+        "", // Montant
+        "", // Client
+        "A TRAITER", // Status
+        file.getUrl() // Lien
+      ]);
+      
+      // 2. IMPORTANT : Déplacer vers un sous-dossier "ARCHIVÉ" pour ne pas retraiter
+      let archiveFolder = folder.getFoldersByName("ARCHIVÉ");
+      if (archiveFolder.hasNext()) {
+        file.moveTo(archiveFolder.next());
+      }
+    }
+  }
+}
+
+/**
+ * FONCTION PRINCIPALE : À lancer via un déclencheur temporel (ex: toutes les heures)
+ */
+function syncGooglePhotosToHub() {
+  const token = ScriptApp.getOAuthToken();
+  
+  // 1. Recherche de l'ID de l'album par son nom
+  const albumId = fetchAlbumId(token, PHOTOS_CONFIG.ALBUM_NAME);
+  if (!albumId) {
+    Logger.log(`❌ Album '${PHOTOS_CONFIG.ALBUM_NAME}' introuvable dans Google Photos.`);
+    return;
+  }
+  
+  // 2. Chargement du cache des photos déjà téléchargées pour éviter les doublons
+  const userProperties = PropertiesService.getUserProperties();
+  let processedCache = userProperties.getProperty("PROCESSED_PHOTOS");
+  let processedSet = processedCache ? new Set(JSON.parse(processedCache)) : new Set();
+
+  // 3. Récupération des médias de l'album
+  const mediaItems = fetchMediaItemsFromAlbum(token, albumId);
+  if (mediaItems.length === 0) {
+    Logger.log("ℹ️ Aucun fichier trouvé dans l'album.");
+    return;
+  }
+
+  const ss = SpreadsheetApp.openById(PHOTOS_CONFIG.MAIN_SS_ID);
+  const sheet = ss.getSheetByName(PHOTOS_CONFIG.MAIN_SHEET_NAME);
+  const map = getHeaderMapForPhotos(sheet);
+  const driveFolder = DriveApp.getFolderById(PHOTOS_CONFIG.DRIVE_FOLDER_ID);
+  
+  let importedCount = 0;
+
+  // 4. Boucle de téléchargement et d'injection
+  mediaItems.forEach(item => {
+    if (processedSet.has(item.id)) return; // Déjà traité historique, on passe
+
+    Logger.log(`[PHOTOS] Nouveau reçu détecté : ${item.filename}`);
+
+    try {
+      // Téléchargement des octets bruts de l'image (le suffixe '=d' force la haute résolution d'origine)
+      let response = UrlFetchApp.fetch(item.baseUrl + "=d", {
+        headers: { "Authorization": "Bearer " + token }
+      });
+      let blob = response.getBlob().setName(item.filename);
+      
+      // Rangement dans le Google Drive partagé
+      let driveFile = driveFolder.createFile(blob);
+      driveFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); // Sécurité d'accès
+
+      // Préparation de la date de prise de vue comme indice de secours
+      let creationDate = new Date(item.mediaMetadata.creationTime);
+      let formattedDate = Utilities.formatDate(creationDate, "Europe/Paris", "dd/MM/yyyy");
+
+      // Construction de la nouvelle ligne respectant votre nomenclature
+      let newRow = new Array(sheet.getLastColumn()).fill("");
+      newRow[map["SOURCE / ÉMETTEUR"]] = "Google Photos (Lolo)";
+      newRow[map["NOM DU FICHIER"]] = item.filename;
+      newRow[map["DATE"]] = formattedDate;
+      newRow[map["RECEIPT PHOTO"]] = driveFile.getUrl();
+      newRow[map["STATUS"]] = "A TRAITER"; // 🚀 Le mot-clé magique pour Laurent !
+
+      sheet.appendRow(newRow);
+      
+      // Marquage dans le cache local
+      processedSet.add(item.id);
+      importedCount++;
+
+    } catch (e) {
+      Logger.log(`❌ Erreur lors de l'import de ${item.filename} : ${e.message}`);
+    }
+  });
+
+  // Sauvegarde du cache mis à jour
+  if (importedCount > 0) {
+    userProperties.setProperty("PROCESSED_PHOTOS", JSON.stringify([...processedSet]));
+    Logger.log(`🎉 Fin de la synchronisation. ${importedCount} nouveaux reçus ajoutés au Hub Expenses.`);
+  }
+}
+
+// --- FONCTIONS CORRESPONDANCES ET API REST ---
+
+// --- TEST : Voir si l'API peut lister les 10 dernières photos directement ---
+function debugMediaAccess() {
+  const token = ScriptApp.getOAuthToken();
+  const url = "https://photoslibrary.googleapis.com/v1/mediaItems?pageSize=10";
+  const response = UrlFetchApp.fetch(url, {
+    headers: { "Authorization": "Bearer " + token },
+    muteHttpExceptions: true
+  });
+  
+  Logger.log("Réponse API Media : " + response.getContentText());
+}
+
+function fetchAlbumId(token, albumName) {
+  let url = "https://photoslibrary.googleapis.com/v1/albums?pageSize=50";
+  let response = UrlFetchApp.fetch(url, {
+    headers: { "Authorization": "Bearer " + token },
+    muteHttpExceptions: true
+  });
+  
+  let resJson = JSON.parse(response.getContentText());
+  
+  // LOGS DE DÉBUG POUR COMPRENDRE LE BLOCAGE
+  Logger.log(`🔍 [DEBUG ALBUMS] Recherche de : "${albumName}"`);
+  
+  if (!resJson.albums) {
+    Logger.log("❌ Aucun album retourné par l'API. Vérifiez les droits ou si l'album est vide.");
+    return null;
+  }
+
+  // Liste tous les albums trouvés pour nous aider à comparer
+  resJson.albums.forEach(a => {
+    Logger.log(`   -> Album trouvé : "${a.title}" (ID: ${a.id})`);
+  });
+
+  // Recherche avec une tolérance aux espaces invisibles
+  let album = resJson.albums.find(a => a.title.trim() === albumName.trim());
+  
+  if (album) {
+    Logger.log(`✅ [SUCCÈS] Album trouvé ! ID: ${album.id}`);
+    return album.id;
+  } else {
+    Logger.log(`❌ [ERREUR] Aucun album ne correspond exactement à "${albumName}". Vérifiez les espaces ou majuscules.`);
+    return null;
+  }
+}
+
+function fetchMediaItemsFromAlbum(token, albumId) {
+  let url = "https://photoslibrary.googleapis.com/v1/mediaItems:search";
+  let payload = { "albumId": albumId, "pageSize": 100 };
+  let response = UrlFetchApp.fetch(url, {
+    method: "POST",
+    contentType: "application/json",
+    headers: { "Authorization": "Bearer " + token },
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true
+  });
+  let resJson = JSON.parse(response.getContentText());
+  return resJson.mediaItems || [];
+}
+
+function getHeaderMapForPhotos(sheet) {
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  const map = {};
+  headers.forEach((h, i) => { if (h) map[h.toString().trim().toUpperCase()] = i; });
+  return map;
+}
+
+function processEmailsToPDF() {
+  const folder = DriveApp.getFolderById(CONFIG.DRIVE_FOLDER_ID);
+  const label = GmailApp.getUserLabelByName(CONFIG.LABEL_NAME);
+  const threads = GmailApp.search("in:" + CONFIG.LABEL_NAME);
+
+  if (threads.length === 0) return;
+
+  threads.forEach(thread => {
+    const msgs = thread.getMessages();
+    const firstMsg = msgs[0];
+    
+    // 1. Extraction propre des métadonnées
+    let from = firstMsg.getFrom();
+    let subject = firstMsg.getSubject();
+    let date = extractTransactionDate(firstMsg);
+    let dateISO = Utilities.formatDate(date, 'Europe/Paris', 'yyyy-MM-dd');
+    let dateFR = Utilities.formatDate(date, 'Europe/Paris', 'dd/MM/yyyy');
+    
+    let bodyText = firstMsg.getPlainBody();
+    let provider = extractProvider(from, subject, bodyText);
+    let amount = extractAmount(firstMsg.getPlainBody()) || "0.00";
+    
+    // 3. Archivage PDF (Sauvegarde locale Drive)
+    let html = `<h2>Récapitulatif de frais (Origine: ${CONFIG.MY_NAME})</h2><hr>` + firstMsg.getBody();
+    const pdfBlob = Utilities.newBlob(html, "text/html", "temp.html").getAs("application/pdf");
+    const fileName = `${dateISO}_${provider}_${amount}e.pdf`;
+    const pdfFile = folder.createFile(pdfBlob).setName(fileName);
+    
+    // 2. CRÉATION DU TITRE "MÉTADONNÉES" POUR LE TRANSFERT
+    // [FRAIS] | DATE | PROVIDER | MONTANT | SOURCE | SUJET | ID (du fichier Drive créé pdfFile.getId())
+    let metadataSubject = `[FRAIS] | ${dateISO} | ${provider} | ${amount} | ${CONFIG.MY_NAME} | ${pdfFile.getId()} | ${subject}`;
+    
+    // Sauvegarde des pièces jointes originales
+    firstMsg.getAttachments().forEach(att => {
+      folder.createFile(att);
+    });
+
+    // sous-fonction de recherche de date
+    /**
+     * Tente d'extraire la date réelle de la transaction
+     */
+    function extractTransactionDate(msg) {
+      const subject = msg.getSubject();
+      const body = msg.getPlainBody();
+      const dateEmail = msg.getDate();
+
+      // 1. Chercher le pattern SNCF (YYYYMMDD) dans le sujet
+      const sncfMatch = subject.match(/\b(20\d{2})(\d{2})(\d{2})\b/);
+      if (sncfMatch) {
+        return new Date(sncfMatch[1], sncfMatch[2] - 1, sncfMatch[3]);
+      }
+
+      // 2. Chercher une date standard DD/MM/YYYY dans le sujet ou le corps
+      const dateRegex = /\b(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](20\d{2})\b/;
+      const dateMatch = subject.match(dateRegex) || body.match(dateRegex);
+      if (dateMatch) {
+        return new Date(dateMatch[3], dateMatch[2] - 1, dateMatch[1]);
+      }
+
+      // 3. Par défaut, on garde la date de l'email
+      return dateEmail;
+    }
+
+    // 4. TRANSFERT AU HUB (kenober) avec les métadonnées dans le titre
+    firstMsg.forward(CONFIG.HUB_EMAIL, {
+      subject: metadataSubject,
+      replyTo: firstMsg.getReplyTo()
+    });
+
+    // 5. NETTOYAGE (On supprime l'écriture directe dans la Sheet ici !)
+    thread.removeLabel(label);
+    thread.markRead();
+  });
+}
+
+/**
+ * Utilitaires d'extraction améliorés
+ */
+/**
+ * Utilitaires d'extraction améliorés (Avec détection du PNR SNCF)
+ */
+function extractProvider(from, subject, body) {
+  const text = (from + " " + subject).toUpperCase();
+  
+  if (text.includes("SNCF")) {
+    // On cherche le PNR dans le sujet ET dans le corps du mail
+    let pnr = extractSNCFPNR(subject + " " + body);
+    return pnr ? `SNCF - ${pnr}` : "SNCF";
+  }
+  
+  if (text.includes("BOOKING")) return "BOOKING";
+  if (text.includes("UBER")) return "UBER";
+  if (text.includes("LIME")) return "LIME";
+  if (text.includes("AIRBNB")) return "AIRBNB";
+  if (text.includes("G7")) return "G7";
+  if (text.includes("AMAZON")) return "AMAZON";
+  
+  return from.split('<')[0].replace(/"/g, '').trim(); // Par défaut
+}
+
+/**
+ * Cherche la référence de dossier SNCF (6 lettres majuscules) dans le texte brut
+ */
+function extractSNCFPNR(text) {
+  if (!text) return null;
+  
+  // 1. Recherche ciblée autour des mots clés typiques
+  let targetMatch = text.match(/(?:référence|dossier|voyage|pnr)[^\w]*([A-Z]{6})\b/i);
+  if (targetMatch) return targetMatch[1].toUpperCase();
+  
+  // 2. Recherche par force brute (Mot de 6 lettres majuscules isolé)
+  let bruteMatch = text.match(/\b([A-Z]{6})\b/g);
+  if (bruteMatch) {
+    const exclusions = ["BILLET", "TICKET", "RETOUR", "DEPART", "FRANCE", "VOYAGE", "RESERV", "CLIENT", "NUMERO", "DETAIL", "PAYANT"];
+    for (let word of bruteMatch) {
+      if (!exclusions.includes(word)) return word;
+    }
+  }
+  
+  return null;
+}
+
+function extractAmount(body) {
+  // Regex pour chercher un montant suivi de EUR, € ou précédé de Total
+  const regex = /(?:Total|Montant|Prix|Payer)[^\d]*(\d+[.,]\d{2})\s*(?:€|EUR|euros)/i;
+  const match = body.match(regex);
+  if (match) {
+    return match[1].replace(',', '.');
+  }
+  return null;
+}

@@ -1,0 +1,15 @@
+pc_reconciliation/
+├── config/
+│   ├── settings.json          # IDs Drive/Sheet, mots-clés intervenant (LAURENT, LOLO)
+│   ├── ref_data.json          # Listes évolutives : villes, clients connus, règles fournisseurs
+│   ├── folders.json           # Répertoires Drive retenus (géré par l'interface)
+│   └── platforms.json         # Liens, logins et mémos TDAH des plateformes
+├── core/
+│   ├── google_auth.py         # Connexion OAuth (credentials.json -> token.json)
+│   ├── drive_scanner.py       # Exploration récursive Drive & extraction date/lieu/client
+│   ├── gmail_sync.py          # Recherche par montant/date, upload PDF, suppression faux positifs
+│   └── reconciler.py          # Lecture Sheet CB + Agenda + CSV MyUnisoft + Sas local
+├── web/
+│   └── index.html             # Interface Kenober (#FFCC00) pure HTML/JS (sans Python autour)
+├── dashboard.py               # Point d'entrée léger (~90 lignes) : serveur HTTP + routes API
+└── requirements.txt
