@@ -5,15 +5,23 @@
     "FRANKFURT", "RUESSELSHEIM", "LONDON"
   ],
   "clients": ["NAVAL", "ORLADE", "CIC", "CENTRALE", "STRUCTURE", "ALBO"],
-  "structure_platforms": ["NOTION", "OPENAI", "AMAZON", "NAVIGO"],
+  "structure_platforms": ["NOTION", "OPENAI", "AMAZON", "NAVIGO", "LIME"],
   "vendor_rules": [
-    { "keywords": ["SNCF"], "platform": "SNCF", "vendor": "SNCF" },
-    { "keywords": ["BKG", "BOOKING"], "platform": "BOOKING", "vendor": "BOOKING" },
-    { "keywords": ["UBER"], "platform": "UBER", "vendor": "UBER" },
-    { "keywords": ["NOTION"], "platform": "NOTION", "vendor": "NOTION" },
-    { "keywords": ["OPENAI", "CHATGPT"], "platform": "OPENAI", "vendor": "OPENAI" },
-    { "keywords": ["AMAZON"], "platform": "AMAZON", "vendor": "AMAZON" },
-    { "keywords": ["RATP", "NAVIGO"], "platform": "NAVIGO", "vendor": "NAVIGO" },
-    { "keywords": ["LIME"], "platform": "LIME", "vendor": "LIME" }
+    { "keywords": ["sncf", "connect", "voyageurs", "pnrref", "e-billet", "référence commande", "billet"], "platform": "SNCF", "vendor": "SNCF", "type": "Transport / Déplacement" },
+    { "keywords": ["monoprix", "monop", "lagardere", "montparnasse"], "platform": "AUTRES", "vendor": "MONOPRIX", "type": "Repas / Représentation" },
+    { "keywords": ["uber", "uber* trip", "uber.com", "votre trajet uber"], "platform": "UBER", "vendor": "UBER", "type": "Transport / Déplacement" },
+    { "keywords": ["lime", "limepass", "li.me", "trajet lime", "forfait lime"], "platform": "LIME", "vendor": "LIME", "type": "Transport / Déplacement" },
+    { "keywords": ["the people", "thepeople", "hostelworld", "hostel"], "platform": "AUTRES", "vendor": "THEPEOPLE", "type": "Hébergement / Nuitée" },
+    { "keywords": ["booking.com", "booking"], "platform": "BOOKING", "vendor": "BOOKING", "type": "Hébergement / Nuitée" },
+    { "keywords": ["amazon", "amzn", "prime fr", "amazon.fr"], "platform": "AMAZON", "vendor": "AMAZON", "type": "Bureautique / Logiciels" },
+    { "keywords": ["total access", "totalenergies", "carburant", "essence", "gazole"], "platform": "AUTRES", "vendor": "TOTAL", "type": "Carburant / Véhicule" },
+    { "keywords": ["openai", "chatgpt", "gpt subscription"], "platform": "OPENAI", "vendor": "OPENAI", "type": "Bureautique / Logiciels" },
+    { "keywords": ["taxi", "course", "chauffeur", "prise en charge", "vtc", "trajet", "compteur", "g7"], "platform": "AUTRES", "vendor": "TAXI", "type": "Transport / Déplacement" },
+    { "keywords": ["hôtel", "hotel", "nuit", "nuitée", "chambre", "check-in", "check-out", "stay", "taxe de séjour", "réception"], "platform": "AUTRES", "vendor": "HOTEL", "type": "Hébergement / Nuitée" },
+    { "keywords": ["restaurant", "brasserie", "repas", "couverts", "plat", "entrée", "dessert", "vin", "bière", "addition", "self", "service"], "platform": "AUTRES", "vendor": "RESTAU", "type": "Repas / Représentation" },
+    { "keywords": ["areas", "sandwich", "formule", "boisson", "bouteille", "snack", "chaud", "emporter", "menu"], "platform": "AUTRES", "vendor": "FASTFOOD", "type": "Repas / Représentation" },
+    { "keywords": ["kayser", "boulangerie", "café", "expresso", "viennoiserie", "croissant", "pain", "relay"], "platform": "AUTRES", "vendor": "CAFE", "type": "Repas / Représentation" },
+    { "keywords": ["notion", "notion labs", "workspace"], "platform": "NOTION", "vendor": "NOTION", "type": "Bureautique / Logiciels" },
+    { "keywords": ["navigo", "ratp", "liberté +", "carte navigo", "agence navigo", "transport idf"], "platform": "NAVIGO", "vendor": "NAVIGO", "type": "Transport / Déplacement" }
   ]
 }

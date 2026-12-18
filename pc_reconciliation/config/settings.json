@@ -6,5 +6,7 @@
   "local_staging_dir": "A_Uploader_MyUnisoft",
   "temp_gmail_dir": "temp_gmail_pdfs",
   "port": 8765,
-  "intervenant_keywords": ["LAURENT", "LOLO"]
+  "intervenant_keywords": ["LAURENT", "LOLO"],
+  "gmail_labels": ["A TRAITER", "PDF"],
+  "gmail_subject_tags": ["[FRAIS]"]
 }

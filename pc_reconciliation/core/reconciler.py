@@ -7,6 +7,7 @@ from googleapiclient.http import MediaIoBaseDownload
 from core.google_auth import clean_token, get_google_services
 from core.drive_scanner import fetch_all_drive_files
 from core.gmail_sync import search_and_pull_gmail, delete_drive_file
+from core.gmail_sync import process_labeled_gmail_receipts, delete_drive_file
 
 def fetch_calendar_events_cache(cal_srv, min_dt: datetime, max_dt: datetime) -> list:
     try:
@@ -236,6 +237,14 @@ def run_full_reconciliation(app_state: dict, settings: dict, ref_data: dict, log
         app_state["results"]["stats"] = {"drive_total": len(df_drive), "cb_missing": 0, "gmail_found": 0, "unisoft_todo": 0}
         app_state["results"]["cb_items"] = []
 
+        # Aspiration unique des emails labellisés (remplace la recherche floue par ligne CB)
+        gmail_imported = process_labeled_gmail_receipts(gmail_srv, drive_srv, settings, ref_data, log_fn)
+        app_state["results"]["gmail_review"] = gmail_imported
+        app_state["results"]["stats"]["gmail_found"] = len(gmail_imported)
+
+        # Recharge la liste Drive pour prendre en compte les nouveaux fichiers aspirés
+        df_drive = fetch_all_drive_files(drive_srv, app_state["folders"], settings, ref_data, log_fn)
+
         for idx, raw_row in df_cb_raw.iterrows():
             item = parse_cb_row(raw_row, cal_events, ref_data)
             if not item or item["is_perso"]:
@@ -267,7 +276,9 @@ def run_full_reconciliation(app_state: dict, settings: dict, ref_data: dict, log
             app_state["results"]["cb_items"].append(row_entry)
 
             if not matched_file:
-                gmail_doc = search_and_pull_gmail(gmail_srv, drive_srv, item, main_id, temp_dir)
+                row_entry["status"] = "MISSING"
+                row_entry["detail"] = f"À récupérer sur {item['platform']}"
+                app_state["results"]["stats"]["cb_missing"] += 1
                 if gmail_doc:
                     row_entry["status"] = "GMAIL_UPLOADED"
                     row_entry["detail"] = f"PDF Gmail : {gmail_doc['subject']}"
