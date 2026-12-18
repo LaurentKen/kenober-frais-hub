@@ -2,7 +2,34 @@ import re
 from datetime import datetime
 import pandas as pd
 from core.google_auth import clean_token
+import os
+import json
+import pandas as pd
 
+CACHE_PATH = "config/drive_index.json"
+
+def load_drive_index_cache() -> pd.DataFrame:
+    if not os.path.exists(CACHE_PATH):
+        return pd.DataFrame()
+    with open(CACHE_PATH, "r", encoding="utf-8") as f:
+        rows = json.load(f)
+    if not rows:
+        return pd.DataFrame()
+    df = pd.DataFrame(rows)
+    if "date_dt" in df.columns:
+        df["date_dt"] = pd.to_datetime(df["date_dt"], errors="coerce")
+    return df
+
+def save_drive_index_cache(df: pd.DataFrame):
+    os.makedirs(os.path.dirname(CACHE_PATH), exist_ok=True)
+    export_df = df.copy()
+    if "date_dt" in export_df.columns:
+        export_df["date_dt"] = export_df["date_dt"].apply(
+            lambda d: d.strftime("%Y-%m-%d") if pd.notna(d) else None
+        )
+    with open(CACHE_PATH, "w", encoding="utf-8") as f:
+        json.dump(export_df.to_dict(orient="records"), f, indent=2, ensure_ascii=False)
+        
 def extract_drive_id(raw_input: str) -> str:
     m = re.search(r"/folders/([a-zA-Z0-9_-]+)", raw_input)
     if m:
@@ -28,7 +55,7 @@ def extract_date_from_text(text: str):
     return None
 
 def parse_contextual_metadata(filename: str, path_parts: list, root_label: str, known_cities: list) -> dict:
-    pattern = re.compile(r"^(KEN|LJ)_(REFAC|NONREFAC)_([A-Z0-9]+?)(\d{8})([A-Z0-9]*).*\.([a-zA-Z0-9]+)$")
+    pattern = re.compile(r"^(KEN|LJ)_?(REFAC|NONREFAC)_?([A-Z0-9]+?)(\d{8})([A-Z0-9]*).*\.([a-zA-Z0-9]+)$")
     m = pattern.match(filename)
     full_context = " ".join(path_parts + [filename])
 

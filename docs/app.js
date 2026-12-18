@@ -90,8 +90,8 @@ function getCurrentFilename() {
   const amount = formatAmountToken(document.getElementById("amountInput").value);
   const ext = (state.capturedFile && state.capturedFile.ext) ? state.capturedFile.ext : "jpg";
 
-  const suffix = (vendor || amount) ? `_${vendor}${amount}` : "";
-  return `${state.scope}_${state.refac}_${client}${dateRaw}${lieu}${suffix}.${ext}`;
+  const suffix = (vendor || amount) ? `${vendor}${amount}` : "";
+  return `${state.scope}${state.refac}${client}${dateRaw}${lieu}${suffix}.${ext}`;
 }
 
 function updatePreview() {

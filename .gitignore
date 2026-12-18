@@ -7,3 +7,5 @@ folders_config.json
 A_Uploader_MyUnisoft/
 temp_gmail_pdfs/
 archive/
+config/drive_index.json
+config/manual_decisions.json

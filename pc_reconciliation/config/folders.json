@@ -4,5 +4,23 @@
     "label": "Principal (frais_hub_2026)",
     "enabled": true,
     "is_main": true
+  },
+  {
+    "id": "1-tIKvqcUAztRLQlR_jmbRGQv2Z4YbxQ9",
+    "label": "Naval group brest",
+    "enabled": true,
+    "is_main": false
+  },
+  {
+    "id": "1HtiZyeW73hTurO2yGGVqY85HWBAAwSsG",
+    "label": "naval group toulon",
+    "enabled": true,
+    "is_main": false
+  },
+  {
+    "id": "1CHsO9hZ9OJCrgVrlJAfXuMzKVtUJn1BO",
+    "label": "Naval group paris",
+    "enabled": true,
+    "is_main": false
   }
 ]

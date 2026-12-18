@@ -63,7 +63,7 @@ def extract_amount_from_text(text: str) -> str:
         return f"{val:.2f}".replace(".", "EUR")
     return ""
 
- def process_labeled_gmail_receipts(gmail_srv, drive_srv, settings: dict, ref_data: dict, log_fn) -> list:
+def process_labeled_gmail_receipts(gmail_srv, drive_srv, settings: dict, ref_data: dict, log_fn) -> list:
     label_names = settings.get("gmail_labels", ["A TRAITER", "PDF"])
     subject_tags = [t.upper() for t in settings.get("gmail_subject_tags", ["[FRAIS]", "[FRIAS]"])]
     main_folder_id = settings["main_drive_folder_id"]
@@ -134,7 +134,7 @@ def extract_amount_from_text(text: str) -> str:
 
             refac = "NONREFAC" if plat_key in structure_plats else "REFAC"
             client = "STRUCTURE" if plat_key in structure_plats else "MISSION"
-            base_name = f"KEN_{refac}_{client}{date_ymd}FRANCE_{vendor_token}{amt_token}"
+            base_name = f"KEN{refac}{client}{date_ymd}FRANCE{vendor_token}{amt_token}"
 
             uploaded_info, orig_att_name = None, "Corps email (HTML)"
             if pdf_parts:
@@ -156,7 +156,7 @@ def extract_amount_from_text(text: str) -> str:
                     ).execute()
                     orig_att_name = part.get("filename", "piece_jointe.pdf")
             elif html_body:
-                target_name = f"{base_name}_RECUMAIL.html"
+                target_name = f"{base_name}RECUMAIL.html"
                 local_tmp = os.path.join(temp_dir, target_name)
                 with open(local_tmp, "w", encoding="utf-8") as f:
                     f.write(html_body)

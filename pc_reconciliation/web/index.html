@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <title>Kenober Frais — Poste de Réconciliation</title>
+  <link rel="icon" type="image/png" href="/icon.png">
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = { theme: { extend: { colors: { kenober: '#FFCC00', charcoal: '#111827' } } } }
@@ -10,6 +11,19 @@
 </head>
 <body class="bg-slate-100 text-slate-900 font-sans">
   <header class="bg-charcoal text-white px-6 py-4 flex justify-between items-center shadow-md">
+    <div class="bg-charcoal text-emerald-300 text-xs font-mono px-4 py-2 rounded-xl flex justify-between items-center">
+      <span id="lastLogLine">Prêt.</span>
+      <span id="runningIndicator" class="hidden text-kenober font-bold animate-pulse">⏳ Traitement en cours...</span>
+    </div>
+    <div class="bg-charcoal text-emerald-300 text-xs font-mono px-4 py-2 rounded-xl flex justify-between items-center">
+      <span id="lastLogLine">Prêt.</span>
+      <span id="runningIndicator" class="hidden text-kenober font-bold animate-pulse">⏳ Traitement en cours...</span>
+    </div>
+    <div class="flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-600">
+      <label class="text-[11px] font-bold text-slate-300">Depuis :</label>
+      <input type="date" id="dateFromInput" onchange="updateDateFrom()"
+             class="bg-slate-900 text-white text-xs rounded px-2 py-1 border border-slate-700">
+    </div>
     <div class="flex items-center gap-3">
       <div class="w-10 h-10 rounded-xl bg-kenober text-charcoal flex items-center justify-center font-black text-2xl">€</div>
       <div>
@@ -18,6 +32,9 @@
       </div>
     </div>
     <div class="flex gap-3">
+      <button onclick="rescanDrive()" id="rescanBtn" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 px-4 py-2.5 rounded-xl text-xs font-bold">
+        🔄 Rescanner Drive
+      </button>
       <button onclick="openStagingFolder()" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 px-4 py-2.5 rounded-xl text-xs font-bold">
         📂 Ouvrir sas MyUnisoft
       </button>
@@ -66,6 +83,9 @@
         <button onclick="showTab('cb')" id="tab-cb" class="px-4 py-2.5 text-xs font-extrabold rounded-t-xl bg-white border-t border-x border-slate-200 text-charcoal">
           💳 Dépenses CB & Statut en direct
         </button>
+        <button onclick="showTab('review')" id="tab-review" class="px-4 py-2 rounded-t-xl text-xs font-extrabold border-b-2 border-transparent text-slate-500 hover:text-charcoal">
+        👀 Revue Visuelle
+      </button>
         <button onclick="showTab('focus')" id="tab-focus" class="px-4 py-2.5 text-xs font-bold rounded-t-xl text-slate-500 hover:text-charcoal">
           🎯 Mode Focus Plateformes (À récupérer)
         </button>
@@ -81,6 +101,7 @@
       </div>
 
       <div id="panel-cb" class="p-4 overflow-x-auto"></div>
+      <div id="panel-review" class="hidden"></div>
       <div id="panel-focus" class="p-6 hidden space-y-5"></div>
       <div id="panel-unisoft" class="p-4 overflow-x-auto hidden"></div>
       <div id="panel-drive" class="p-4 overflow-x-auto hidden"></div>
@@ -112,6 +133,13 @@
     let currentTab = 'cb';
     let currentPlatformIdx = 0;
     let lastState = null;
+
+    async function rescanDrive() {
+      const btn = document.getElementById('rescanBtn');
+      if (btn) btn.innerText = '⏳ Scan...';
+      await fetch('/api/drive/rescan', { method: 'POST' });
+      setTimeout(pollState, 300);
+    }
 
     function showTab(name) {
       currentTab = name;
@@ -188,10 +216,11 @@
     }
 
     function badgeForStatus(st) {
+      if (st === 'VALIDATED_MANUAL') return '<span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-600 text-white">✅✅ Validé</span>';
       if (st === 'OK_DRIVE') return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">✅ OK Drive</span>';
+      if (st === 'DUPLICATE') return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900">⚖️ Doublon</span>';
+      if (st === 'CHECK_MATCH') return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-orange-100 text-orange-800">⚠️ À vérifier</span>';
       if (st === 'GMAIL_UPLOADED') return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-kenober text-charcoal">📧 Trouvé Gmail</span>';
-      if (st === 'SEARCHING') return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 animate-pulse">⏳ Recherche...</span>';
-      if (st === 'PENDING') return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600">⏸️ À vérifier</span>';
       return '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">❌ À trouver</span>';
     }
 
@@ -228,6 +257,127 @@
           </div>
         </div>
       `;
+    }
+
+    let selectedReviewIdx = 0;
+
+    function selectReviewItem(idx) {
+      selectedReviewIdx = idx;
+      if (window._lastState) renderReviewSplit(window._lastState);
+    }
+
+    function selectReviewCandidate(rowKey, fileId) {
+      const iframe = document.getElementById('reviewPreviewFrame');
+      if (iframe && fileId) iframe.src = `/api/drive/preview?id=${encodeURIComponent(fileId)}`;
+      const btnVal = document.getElementById('btnReviewValidate');
+      if (btnVal) {
+        btnVal.onclick = () => {
+          decideCb(rowKey, 'VALIDATED', fileId);
+          // Passe automatiquement au frais suivant
+          selectedReviewIdx++;
+        };
+      }
+    }
+
+    function renderReviewSplit(data) {
+      const container = document.getElementById('panel-review');
+      if (!container) return;
+
+      const items = (data.results && data.results.cb_items) ? data.results.cb_items : [];
+      if (items.length === 0) {
+        container.innerHTML = '<div class="p-8 text-center text-slate-400 text-sm">Aucune dépense CB à réviser.</div>';
+        return;
+      }
+
+      if (selectedReviewIdx >= items.length) selectedReviewIdx = items.length - 1;
+      if (selectedReviewIdx < 0) selectedReviewIdx = 0;
+
+      const current = items[selectedReviewIdx];
+      const candidates = current.candidates || [];
+      const activeFileId = current.file_id || (candidates[0] ? candidates[0].id : '');
+
+      container.innerHTML = `
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4" style="height: 76vh;">
+          <!-- Colonne gauche : liste scrollable des frais -->
+          <div class="lg:col-span-4 bg-white border border-slate-200 rounded-xl overflow-y-auto divide-y">
+            ${items.map((r, i) => `
+              <div onclick="selectReviewItem(${i})"
+                   class="p-3 cursor-pointer transition ${i === selectedReviewIdx ? 'bg-amber-50 border-l-4 border-kenober' : 'hover:bg-slate-50'}">
+                <div class="flex justify-between items-start gap-2">
+                  <span class="font-mono text-[11px] text-slate-500">${r.date}</span>
+                  <span class="font-black text-xs">${r.montant} €</span>
+                </div>
+                <div class="text-xs font-bold text-slate-800 truncate mt-0.5">${r.libelle}</div>
+                <div class="flex justify-between items-center mt-1.5">
+                  <span class="text-[10px] font-semibold text-slate-500">${r.client}</span>
+                  ${badgeForStatus(r.status)}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <!-- Colonne droite : détails + choix doublons + aperçu proxy -->
+          <div class="lg:col-span-8 flex flex-col gap-3 h-full">
+            <!-- Bandeau de décision -->
+            <div class="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap justify-between items-center gap-3 shadow-sm">
+              <div>
+                <div class="text-sm font-black text-charcoal">${current.date} — ${current.montant} € — ${current.libelle}</div>
+                <div class="text-xs text-slate-500 mt-0.5">${current.client} • ${current.detail}</div>
+              </div>
+              <div class="flex flex-wrap gap-2 items-center">
+                ${candidates.length > 1 ? `
+                  <div class="flex gap-1 bg-amber-50 p-1 rounded-lg border border-amber-200">
+                    ${candidates.map((c, idx) => `
+                      <button onclick="selectReviewCandidate('${current.row_key}', '${c.id}')"
+                              title="${c.folder} / ${c.name}"
+                              class="px-2 py-1 text-[11px] font-bold rounded bg-white border border-amber-300 hover:bg-amber-100">
+                        Choix ${idx + 1} (${c.folder.slice(0, 10)})
+                      </button>
+                    `).join('')}
+                  </div>
+                ` : ''}
+                <button id="btnReviewValidate"
+                        onclick="decideCb('${current.row_key}', 'VALIDATED', '${activeFileId}'); selectedReviewIdx++;"
+                        class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-extrabold">
+                  ✅✅ Valider & Suivant
+                </button>
+                <button onclick="decideCb('${current.row_key}', 'REJECTED'); selectedReviewIdx++;"
+                        class="px-3 py-1.5 bg-rose-100 hover:bg-rose-200 text-rose-800 rounded-lg text-xs font-extrabold">
+                  ✕ Rejeter
+                </button>
+              </div>
+            </div>
+
+            <!-- Aperçu intégré proxy Python -->
+            <div class="flex-1 bg-slate-900 rounded-xl overflow-hidden border-2 border-slate-300 shadow-inner">
+              ${activeFileId
+                ? `<iframe id="reviewPreviewFrame" src="/api/drive/preview?id=${encodeURIComponent(activeFileId)}"
+                           class="w-full h-full bg-white border-0"></iframe>`
+                : `<div class="h-full flex items-center justify-center text-slate-400 text-sm font-semibold">
+                     Aucun justificatif associé à cette dépense CB.
+                   </div>`
+              }
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    async function updateDateFrom() {
+      const val = document.getElementById('dateFromInput').value;
+      await fetch('/api/settings/date-from', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date_from: val })
+      });
+      startRun();
+    }
+
+    async function decideCb(rowKey, decision, fileId = '') {
+      await fetch('/api/cb/decide', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ row_key: rowKey, decision, file_id: fileId })
+      });
+      pollState();
     }
 
     function renderFocusMode(data) {
@@ -303,6 +453,7 @@
     }
 
     function renderAll(data) {
+      window._lastState = data;
       lastState = data;
       const btn = document.getElementById('runBtn');
       btn.disabled = data.running;
@@ -313,14 +464,35 @@
       document.getElementById('stat-gmail').innerText = s.gmail_found;
       document.getElementById('stat-missing').innerText = s.cb_missing;
       document.getElementById('stat-unisoft').innerText = s.unisoft_todo;
-
+      const rescanBtn = document.getElementById('rescanBtn');
+      if (rescanBtn) {
+        rescanBtn.disabled = data.running;
+        rescanBtn.innerText = data.running ? '⏳ Scan...' : '🔄 Rescanner Drive';
+      }
+      
       renderGmailReview(data.results.gmail_review || []);
       if (currentTab === 'focus') renderFocusMode(data);
-
+      
+      const logs = data.logs || [];
+      if (logs.length > 0) {
+        document.getElementById('lastLogLine').innerText = logs[logs.length - 1];
+      }
+      const runInd = document.getElementById('runningIndicator');
+      if (runInd) runInd.classList.toggle('hidden', !data.running);
+      
       document.getElementById('panel-cb').innerHTML = `
         <table class="w-full text-left text-xs">
           <thead class="border-b text-slate-400 uppercase">
-            <tr><th class="py-2">Date</th><th>Fournisseur / Libellé</th><th>Montant</th><th>Client • Lieu</th><th>Statut</th><th>Drive</th><th>Détail</th></tr>
+            <tr>
+              <th class="py-2">Date</th>
+              <th>Fournisseur / Libellé</th>
+              <th>Montant</th>
+              <th>Client • Lieu</th>
+              <th>Statut</th>
+              <th>Drive</th>
+              <th>Détail</th>
+              <th>Actions</th>
+            </tr>
           </thead>
           <tbody class="divide-y">
             ${data.results.cb_items.map(r => `
@@ -332,10 +504,22 @@
                 <td>${badgeForStatus(r.status)}</td>
                 <td>${r.file_link ? `<a href="${r.file_link}" target="_blank" class="text-blue-600 underline font-extrabold">lien</a>` : '<span class="text-slate-300">—</span>'}</td>
                 <td class="text-slate-500">${r.detail}</td>
+                <td class="space-x-1 whitespace-nowrap">
+                  ${(r.candidates && r.candidates.length > 0)
+                    ? r.candidates.map((c, i) => `
+                        <button title="${c.folder} / ${c.name}" onclick="decideCb('${r.row_key}', 'VALIDATED', '${c.id}')"
+                                class="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[10px] font-bold">
+                          ✅✅ ${r.candidates.length > 1 ? 'Choix ' + (i+1) : 'Valider'}
+                        </button>`).join('')
+                    : ''}
+                  <button onclick="decideCb('${r.row_key}', 'REJECTED')" class="px-2 py-1 bg-rose-100 hover:bg-rose-200 text-rose-800 rounded text-[10px] font-bold">
+                    ✕
+                  </button>
+                </td>
               </tr>`).join('')}
           </tbody>
         </table>`;
-
+      
       document.getElementById('panel-unisoft').innerHTML = `
         <table class="w-full text-left text-xs">
           <thead class="border-b text-slate-400 uppercase">
@@ -382,6 +566,7 @@
           ${!f.is_main ? `<button onclick="deleteFolder('${f.id}')" class="text-xs text-rose-600 hover:underline font-bold">Retirer</button>` : ''}
         </div>
       `).join('');
+      renderReviewSplit(data);
     }
 
     async function pollState() {
@@ -392,7 +577,7 @@
         setTimeout(pollState, 800);
       }
     }
-
+    
     pollState();
   </script>
 </body>

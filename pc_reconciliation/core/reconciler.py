@@ -1,13 +1,50 @@
 import os
 import re
+import json
 import shutil
 from datetime import datetime, timedelta
 import pandas as pd
 from googleapiclient.http import MediaIoBaseDownload
-from core.google_auth import clean_token, get_google_services
-from core.drive_scanner import fetch_all_drive_files
-from core.gmail_sync import search_and_pull_gmail, delete_drive_file
+from core.google_auth import clean_token, get_google_services, load_json, save_json
 from core.gmail_sync import process_labeled_gmail_receipts, delete_drive_file
+
+from core.drive_scanner import (
+    fetch_all_drive_files,
+    load_drive_index_cache,
+    save_drive_index_cache,
+)
+
+MANUAL_PATH = "config/manual_decisions.json"
+
+def load_manual_decisions() -> dict:
+    return load_json(MANUAL_PATH, {})
+
+def save_manual_decision(row_key: str, decision: dict):
+    decisions = load_manual_decisions()
+    decisions[row_key] = decision
+    save_json(MANUAL_PATH, decisions)
+
+def make_row_key(item: dict) -> str:
+    """Clé stable pour identifier une dépense CB même si l'ordre du Sheet change."""
+    return f"{item['date_ymd']}_{item['montant_token']}_{item['vendor']}"
+
+def find_candidates_for_cb(df_drive, item: dict) -> list:
+    """Retourne TOUS les justificatifs Drive candidats (±3 jours), triés par pertinence (montant exact d'abord)."""
+    if df_drive.empty or not item["date_dt"]:
+        return []
+    valid_dates = df_drive[df_drive["date_dt"].notna()]
+    diffs = (valid_dates["date_dt"] - item["date_dt"]).abs().dt.days
+    near = valid_dates[diffs <= 3].copy()
+    if near.empty:
+        return []
+
+    near["exact_amount"] = near["name"].str.contains(item["montant_token"], na=False)
+    near["diff_days"] = (near["date_dt"] - item["date_dt"]).abs().dt.days
+    # Priorité : montant exact > dossier client (annexe) > écart en jours le plus faible
+    near["is_client_folder"] = ~near["folder"].str.contains("Principal", na=False)
+    near = near.sort_values(by=["exact_amount", "is_client_folder", "diff_days"], ascending=[False, False, True])
+
+    return near[["id", "name", "folder", "link", "date_str", "exact_amount"]].to_dict(orient="records")
 
 def fetch_calendar_events_cache(cal_srv, min_dt: datetime, max_dt: datetime) -> list:
     try:
@@ -163,48 +200,85 @@ def safe_clear_staging_dir(staging_dir: str, log_fn):
             log_fn(f"⚠️ Fichier verrouillé ignoré dans le sas : {existing}")
 
 def preload_initial_state(app_state: dict, settings: dict, ref_data: dict, log_fn):
+    """Charge instantanément depuis config/drive_index.json (zéro appel Drive si le cache existe)."""
     try:
-        log_fn("🔄 Préchargement CB & Drive...")
-        drive_srv, _, sheets_srv, cal_srv = get_google_services()
-        df_drive = fetch_all_drive_files(drive_srv, app_state["folders"], settings, ref_data, log_fn)
+        log_fn("⚡ Chargement rapide du tableau récapitulatif...")
+        df_drive = load_drive_index_cache()
+
+        if df_drive.empty:
+            log_fn("ℹ️ Cache vide : premier scan Drive en cours...")
+            drive_srv, _, sheets_srv, cal_srv = get_google_services()
+            df_drive = fetch_all_drive_files(drive_srv, app_state["folders"], settings, ref_data, log_fn)
+            save_drive_index_cache(df_drive)
+        else:
+            _, _, sheets_srv, cal_srv = get_google_services()
+            log_fn(f"📁 Cache local chargé : {len(df_drive)} justificatifs.")
+
         df_cb_raw = fetch_cb_sheet(sheets_srv, settings)
-        cal_events = fetch_calendar_events_cache(cal_srv, datetime.now() - timedelta(days=365), datetime.now() + timedelta(days=30))
+        cal_events = fetch_calendar_events_cache(
+            cal_srv, datetime.now() - timedelta(days=365), datetime.now() + timedelta(days=30)
+        )
 
         cb_list = []
         missing_count = 0
+        date_from_str = settings.get("date_from", "")
+        date_from_dt = datetime.strptime(date_from_str, "%Y-%m-%d") if date_from_str else None
+        manual_decisions = load_manual_decisions()
+
         for idx, raw_row in df_cb_raw.iterrows():
             item = parse_cb_row(raw_row, cal_events, ref_data)
             if not item or item["is_perso"]:
                 continue
+            # Filtre date de début -> aujourd'hui
+            if date_from_dt and item["date_dt"] and item["date_dt"] < date_from_dt:
+                continue
 
-            matched_file, matched_link, matched_folder = None, "", ""
-            if not df_drive.empty and item["date_dt"]:
-                valid_dates = df_drive[df_drive["date_dt"].notna()]
-                diffs = (valid_dates["date_dt"] - item["date_dt"]).abs().dt.days
-                candidates = valid_dates[diffs <= 2]
-                if not candidates.empty:
-                    by_amount = candidates[candidates["name"].str.contains(item["montant_token"], na=False)]
-                    chosen = by_amount.iloc[0] if not by_amount.empty else candidates.iloc[0]
-                    matched_file, matched_link, matched_folder = chosen["name"], chosen["link"], chosen["folder"]
+            r_key = make_row_key(item)
+            candidates = find_candidates_for_cb(df_drive, item)
+            manual = manual_decisions.get(r_key, {})
 
-            if not matched_file:
-                missing_count += 1
+            # Détermination du statut réel
+            if manual.get("status") == "VALIDATED":
+                status = "VALIDATED_MANUAL"
+                chosen = next((c for c in candidates if c["id"] == manual.get("file_id")), candidates[0] if candidates else None)
+                detail = "Validé manuellement"
+            elif manual.get("status") == "REJECTED":
+                status = "MISSING"
+                chosen = None
+                detail = "Rejeté manuellement -> À trouver"
+            elif len(candidates) > 1:
+                status = "DUPLICATE"
+                chosen = candidates[0]
+                detail = f"{len(candidates)} fichiers possibles (choisir)"
+            elif len(candidates) == 1:
+                chosen = candidates[0]
+                status = "OK_DRIVE" if chosen["exact_amount"] else "CHECK_MATCH"
+                detail = f"[{chosen['folder']}]" + ("" if chosen["exact_amount"] else " (montant à vérifier)")
+            else:
+                chosen = None
+                status = "MISSING"
+                detail = f"À récupérer sur {item['platform']}"
 
             cb_list.append({
                 "row_id": f"cb_{idx}",
+                "row_key": r_key,
                 "date": item["date_aff"],
                 "libelle": f"{item['vendor']} ({item['libelle']})",
                 "raw_libelle": item["libelle"],
                 "montant": item["montant_aff"],
                 "platform": item["platform"],
                 "client": f"{item['client']} • {item['lieu']}",
-                "status": "OK_DRIVE" if matched_file else "PENDING",
-                "detail": f"Trouvé dans [{matched_folder}]" if matched_file else "En attente d'analyse",
-                "file_link": matched_link,
-                "file_id": ""
+                "status": status,
+                "detail": detail,
+                "file_link": chosen["link"] if chosen else "",
+                "file_id": chosen["id"] if chosen else "",
+                "candidates": candidates,
             })
 
-        all_drive_clean = df_drive[["id", "name", "folder", "date_str", "client", "scope", "refac", "link"]].to_dict(orient="records") if not df_drive.empty else []
+        all_drive_clean = (
+            df_drive[["id", "name", "folder", "date_str", "client", "scope", "refac", "link"]].to_dict(orient="records")
+            if not df_drive.empty else []
+        )
         app_state["results"]["cb_items"] = cb_list
         app_state["results"]["all_drive"] = all_drive_clean
         app_state["results"]["stats"] = {
@@ -213,9 +287,33 @@ def preload_initial_state(app_state: dict, settings: dict, ref_data: dict, log_f
             "gmail_found": 0,
             "unisoft_todo": 0,
         }
-        log_fn(f"✅ {len(cb_list)} dépenses CB affichées ({missing_count} à justifier).")
+        log_fn(f"✅ Tableau prêt : {len(cb_list)} dépenses CB ({missing_count} à justifier).")
     except Exception as e:
         log_fn(f"⚠️ Préchargement : {e}")
+
+
+def rescan_drive_only(app_state: dict, settings: dict, ref_data: dict, log_fn):
+    """Force une relecture complète des dossiers Drive et met à jour config/drive_index.json."""
+    if app_state["running"]:
+        return
+    app_state["running"] = True
+    try:
+        log_fn("🔄 Rescan complet des dossiers Drive...")
+        drive_srv, _, _, _ = get_google_services()
+        df_drive = fetch_all_drive_files(drive_srv, app_state["folders"], settings, ref_data, log_fn)
+        save_drive_index_cache(df_drive)
+
+        all_drive_clean = (
+            df_drive[["id", "name", "folder", "date_str", "client", "scope", "refac", "link"]].to_dict(orient="records")
+            if not df_drive.empty else []
+        )
+        app_state["results"]["all_drive"] = all_drive_clean
+        app_state["results"]["stats"]["drive_total"] = len(all_drive_clean)
+        log_fn(f"✅ Index Drive mis à jour ({len(all_drive_clean)} fichiers).")
+    except Exception as e:
+        log_fn(f"💥 Erreur rescan Drive : {e}")
+    finally:
+        app_state["running"] = False
 
 def run_full_reconciliation(app_state: dict, settings: dict, ref_data: dict, log_fn):
     if app_state["running"]:
@@ -228,89 +326,94 @@ def run_full_reconciliation(app_state: dict, settings: dict, ref_data: dict, log
 
     try:
         drive_srv, gmail_srv, sheets_srv, cal_srv = get_google_services()
-        df_drive = fetch_all_drive_files(drive_srv, app_state["folders"], settings, ref_data, log_fn)
-        df_cb_raw = fetch_cb_sheet(sheets_srv, settings)
-        unisoft_files = load_myunisoft_csv(settings["myunisoft_csv_path"])
-        cal_events = fetch_calendar_events_cache(cal_srv, datetime.now() - timedelta(days=365), datetime.now() + timedelta(days=30))
 
-        main_id = next((f["id"] for f in app_state["folders"] if f.get("is_main")), settings["main_drive_folder_id"])
-        app_state["results"]["stats"] = {"drive_total": len(df_drive), "cb_missing": 0, "gmail_found": 0, "unisoft_todo": 0}
-        app_state["results"]["cb_items"] = []
-
-        # Aspiration unique des emails labellisés (remplace la recherche floue par ligne CB)
+        # 1. Aspiration ciblée des emails labellisés (A TRAITER / PDF)
         gmail_imported = process_labeled_gmail_receipts(gmail_srv, drive_srv, settings, ref_data, log_fn)
         app_state["results"]["gmail_review"] = gmail_imported
         app_state["results"]["stats"]["gmail_found"] = len(gmail_imported)
 
-        # Recharge la liste Drive pour prendre en compte les nouveaux fichiers aspirés
+        # 2. Scan Drive complet + sauvegarde du cache local
         df_drive = fetch_all_drive_files(drive_srv, app_state["folders"], settings, ref_data, log_fn)
+        save_drive_index_cache(df_drive)
+
+        # 3. Lecture Sheet CB, MyUnisoft CSV, Agenda & Décisions manuelles
+        df_cb_raw = fetch_cb_sheet(sheets_srv, settings)
+        unisoft_files = load_myunisoft_csv(settings["myunisoft_csv_path"])
+        cal_events = fetch_calendar_events_cache(
+            cal_srv, datetime.now() - timedelta(days=365), datetime.now() + timedelta(days=30)
+        )
+        manual_decisions = load_manual_decisions()
+
+        date_from_str = settings.get("date_from", "")
+        date_from_dt = datetime.strptime(date_from_str, "%Y-%m-%d") if date_from_str else None
+
+        app_state["results"]["stats"] = {
+            "drive_total": len(df_drive),
+            "cb_missing": 0,
+            "gmail_found": len(gmail_imported),
+            "unisoft_todo": 0,
+        }
+        cb_list = []
+        missing_count = 0
 
         for idx, raw_row in df_cb_raw.iterrows():
             item = parse_cb_row(raw_row, cal_events, ref_data)
             if not item or item["is_perso"]:
                 continue
+            if date_from_dt and item["date_dt"] and item["date_dt"] < date_from_dt:
+                continue
 
-            matched_file, matched_link, matched_folder, matched_id = None, "", "", ""
-            if not df_drive.empty and item["date_dt"]:
-                valid_dates = df_drive[df_drive["date_dt"].notna()]
-                diffs = (valid_dates["date_dt"] - item["date_dt"]).abs().dt.days
-                candidates = valid_dates[diffs <= 2]
-                if not candidates.empty:
-                    by_amount = candidates[candidates["name"].str.contains(item["montant_token"], na=False)]
-                    chosen = by_amount.iloc[0] if not by_amount.empty else candidates.iloc[0]
-                    matched_file, matched_link, matched_folder, matched_id = chosen["name"], chosen["link"], chosen["folder"], chosen["id"]
+            r_key = make_row_key(item)
+            candidates = find_candidates_for_cb(df_drive, item)
+            manual = manual_decisions.get(r_key, {})
 
-            row_entry = {
+            if manual.get("status") == "VALIDATED":
+                status = "VALIDATED_MANUAL"
+                chosen = next((c for c in candidates if c["id"] == manual.get("file_id")), candidates[0] if candidates else None)
+                detail = "Validé manuellement"
+            elif manual.get("status") == "REJECTED":
+                status = "MISSING"
+                chosen = None
+                detail = f"Rejeté -> À récupérer sur {item['platform']}"
+                missing_count += 1
+            elif len(candidates) > 1:
+                status = "DUPLICATE"
+                chosen = candidates[0]
+                detail = f"{len(candidates)} fichiers possibles (choisir)"
+            elif len(candidates) == 1:
+                chosen = candidates[0]
+                status = "OK_DRIVE" if chosen["exact_amount"] else "CHECK_MATCH"
+                detail = f"[{chosen['folder']}]" + ("" if chosen["exact_amount"] else " (montant à vérifier)")
+            else:
+                chosen = None
+                status = "MISSING"
+                detail = f"À récupérer sur {item['platform']}"
+                missing_count += 1
+
+            cb_list.append({
                 "row_id": f"cb_{idx}",
+                "row_key": r_key,
                 "date": item["date_aff"],
                 "libelle": f"{item['vendor']} ({item['libelle']})",
                 "raw_libelle": item["libelle"],
                 "montant": item["montant_aff"],
                 "platform": item["platform"],
                 "client": f"{item['client']} • {item['lieu']}",
-                "status": "OK_DRIVE" if matched_file else "SEARCHING",
-                "detail": f"Trouvé dans [{matched_folder}]" if matched_file else "Recherche Gmail...",
-                "file_link": matched_link,
-                "file_id": matched_id
-            }
-            app_state["results"]["cb_items"].append(row_entry)
+                "status": status,
+                "detail": detail,
+                "file_link": chosen["link"] if chosen else "",
+                "file_id": chosen["id"] if chosen else "",
+                "candidates": candidates,
+            })
 
-            if not matched_file:
-                row_entry["status"] = "MISSING"
-                row_entry["detail"] = f"À récupérer sur {item['platform']}"
-                app_state["results"]["stats"]["cb_missing"] += 1
-                if gmail_doc:
-                    row_entry["status"] = "GMAIL_UPLOADED"
-                    row_entry["detail"] = f"PDF Gmail : {gmail_doc['subject']}"
-                    row_entry["file_link"] = gmail_doc["link"]
-                    row_entry["file_id"] = gmail_doc["id"]
+        app_state["results"]["cb_items"] = cb_list
+        app_state["results"]["stats"]["cb_missing"] = missing_count
 
-                    app_state["results"]["stats"]["gmail_found"] += 1
-                    app_state["results"]["stats"]["drive_total"] += 1
-                    app_state["results"]["gmail_review"].append({
-                        "row_id": row_entry["row_id"],
-                        "file_id": gmail_doc["id"],
-                        "file_name": gmail_doc["name"],
-                        "file_link": gmail_doc["link"],
-                        "cb_date": item["date_aff"],
-                        "cb_libelle": item["libelle"],
-                        "cb_montant": item["montant_aff"],
-                        "mail_subject": gmail_doc["subject"],
-                        "orig_att": gmail_doc["orig_att"],
-                        "validated": False
-                    })
-                    log_fn(f"✅ PDF Gmail : {gmail_doc['name']}")
-                else:
-                    row_entry["status"] = "MISSING"
-                    row_entry["detail"] = f"À récupérer sur {item['platform']}"
-                    app_state["results"]["stats"]["cb_missing"] += 1
-
-        # Préparation du sas MyUnisoft sans WinError 5
-        df_drive = fetch_all_drive_files(drive_srv, app_state["folders"], settings, ref_data, log_fn)
+        # 4. Préparation du sas MyUnisoft sans WinError 5
         safe_clear_staging_dir(staging_dir, log_fn)
-
         to_unisoft_list = []
         used_names = set()
+
         for _, f_row in df_drive.iterrows():
             if f_row["scope"] != "KEN" or f_row["name"] in unisoft_files:
                 continue
@@ -338,7 +441,10 @@ def run_full_reconciliation(app_state: dict, settings: dict, ref_data: dict, log
                     _, done = downloader.next_chunk()
 
         app_state["results"]["to_unisoft"] = to_unisoft_list
-        app_state["results"]["all_drive"] = df_drive[["id", "name", "folder", "date_str", "client", "scope", "refac", "link"]].to_dict(orient="records") if not df_drive.empty else []
+        app_state["results"]["all_drive"] = (
+            df_drive[["id", "name", "folder", "date_str", "client", "scope", "refac", "link"]].to_dict(orient="records")
+            if not df_drive.empty else []
+        )
         app_state["results"]["stats"]["unisoft_todo"] = len(to_unisoft_list)
         log_fn(f"🏁 Terminé : {len(to_unisoft_list)} fichier(s) prêts dans './{staging_dir}/'.")
 
@@ -349,7 +455,6 @@ def run_full_reconciliation(app_state: dict, settings: dict, ref_data: dict, log
             shutil.rmtree(temp_dir, ignore_errors=True)
             log_fn("🧹 Dossier temporaire temp_gmail_pdfs supprimé.")
         app_state["running"] = False
-
 def reject_gmail_item(app_state: dict, settings: dict, file_id: str, row_id: str, log_fn):
     drive_srv, _, _, _ = get_google_services()
     delete_drive_file(drive_srv, file_id, log_fn)
@@ -385,4 +490,7 @@ def reject_gmail_item(app_state: dict, settings: dict, file_id: str, row_id: str
     app_state["results"]["stats"]["drive_total"] = max(0, app_state["results"]["stats"]["drive_total"] - 1)
     app_state["results"]["stats"]["cb_missing"] += 1
     app_state["results"]["stats"]["unisoft_todo"] = len(app_state["results"]["to_unisoft"])
+    df_cache = load_drive_index_cache()
+    if not df_cache.empty:
+        save_drive_index_cache(df_cache[df_cache["id"] != file_id])
     log_fn(f"🗑️ Reçu Gmail rejeté et supprimé : {removed_name or file_id}")
