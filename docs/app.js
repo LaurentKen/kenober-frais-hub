@@ -159,7 +159,11 @@ async function handleCapture(event) {
     state.capturedFile = await compressImage(file);
     updatePreview();
 
-    const fallbackDateYMD = document.getElementById("dateInput").value.replace(/-/g, "");
+    const dateInputEl = document.getElementById("dateInput");
+    if (!dateInputEl.value) {
+      dateInputEl.value = new Date().toISOString().split("T")[0];
+    }
+    const fallbackDateYMD = dateInputEl.value.replace(/-/g, "");
     const res = await fetch(url, {
       method: "POST",
       body: JSON.stringify({
